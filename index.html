@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f0e8">
+  <meta name="description" content="Align 体态评估原型：手机拍摄、关键点质控、角度估算、评估报告与一般性跟练建议。">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%230e322b'/%3E%3Ccircle cx='32' cy='15' r='7' fill='%238fdfbd'/%3E%3Cpath d='M32 25v18m0-10-12 7m12-7 12 7M32 43l-8 12m8-12 8 12' stroke='%238fdfbd' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./web/styles.css?v=20261214b">
+  <title>Align 体态评估</title>
+</head>
+<body>
+  <div class="ambient ambient-one" aria-hidden="true"></div>
+  <div class="ambient ambient-two" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <a class="brand" href="#home" data-route="home" aria-label="返回首页">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" fill="none">
+          <circle cx="16" cy="6.5" r="3.2" fill="currentColor"/>
+          <path d="M16 11.5v9m0-5-6 3.5m6-3.5 6 3.5M16 20.5l-4 6m4-6 4 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+        </svg>
+      </span>
+      <span><strong>Align</strong><small>体态评估</small></span>
+    </a>
+
+    <nav class="nav" aria-label="主导航">
+      <button class="nav-item active" type="button" data-route="home">首页</button>
+      <button class="nav-item" type="button" data-route="capture">检测</button>
+      <button class="nav-item" type="button" data-route="report">报告</button>
+      <button class="nav-item" type="button" data-route="training">跟练</button>
+    </nav>
+
+    <div id="apiStatus" class="api-status" role="status">
+      <span class="status-dot"></span>
+      <span id="apiStatusText">检查分析服务</span>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <div id="globalAlert" class="global-alert" role="alert" hidden>
+      <span id="globalAlertText"></span>
+      <button id="dismissAlert" type="button" aria-label="关闭提示">×</button>
+    </div>
+
+    <section class="view active" data-view="home" aria-labelledby="homeTitle">
+      <div class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow">MOBILE POSTURE SCREENING</p>
+          <h1 id="homeTitle">看见身体的对位，<br><em>从一次自然站立开始。</em></h1>
+          <p class="hero-lead">手机拍摄正面全身，本机识别关键点，再由几何算法估算五项正面体态指标。结果用于自测、多次对比与一般性练习提示。</p>
+          <div class="hero-actions">
+            <button class="btn btn-primary btn-large" type="button" data-route="capture">
+              开始体态检测
+              <span aria-hidden="true">→</span>
+            </button>
+            <button id="demoReportButton" class="btn btn-ghost btn-large" type="button">查看示例报告</button>
+          </div>
+          <p class="micro-copy">
+            <span class="pulse-dot"></span>
+            原始影像不落盘；页面明确标注估算结果，不作为诊断依据。
+          </p>
+        </div>
+
+        <div class="hero-visual" aria-label="体态评估视觉示意">
+          <div class="visual-orbit orbit-one"></div>
+          <div class="visual-orbit orbit-two"></div>
+          <div class="phone-frame">
+            <div class="phone-top"><span>09:41</span><span class="phone-camera"></span><span>5G</span></div>
+            <div class="phone-screen">
+              <div class="scan-corners" aria-hidden="true"></div>
+              <svg class="hero-body" viewBox="0 0 250 430" fill="none" aria-hidden="true">
+                <path d="M125 18c17 0 27 11 27 26s-10 27-27 27-27-11-27-27 10-26 27-26Z" class="body-head"/>
+                <path d="M125 74v35m0 0-47 20-20 84m67-104 47 20 20 84M125 109v113m0 0-31 92-11 92m42-184 31 92 11 92" class="body-line"/>
+                <path d="M125 95h0" class="body-joint"/>
+                <circle cx="125" cy="44" r="4" class="body-joint"/>
+                <circle cx="78" cy="129" r="4" class="body-joint"/>
+                <circle cx="172" cy="129" r="4" class="body-joint"/>
+                <circle cx="125" cy="222" r="4" class="body-joint"/>
+                <circle cx="94" cy="314" r="4" class="body-joint"/>
+                <circle cx="156" cy="314" r="4" class="body-joint"/>
+                <path d="M125 8v400" class="plumb-line"/>
+                <path d="M45 222h160" class="level-line"/>
+              </svg>
+              <div class="float-chip float-top"><span>✓</span> 全身入镜</div>
+              <div class="float-chip float-side"><b>1.7°</b> 肩线偏移</div>
+            </div>
+            <div class="phone-bottom"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="trust-strip">
+        <article><span>01</span><strong>浏览器端关键点</strong><p>MediaPipe 识别 33 点，本地生成拍摄帧。</p></article>
+        <article><span>02</span><strong>五项正面指标</strong><p>头颈、肩线、躯干、骨盆与膝线对位。</p></article>
+        <article><span>03</span><strong>可解释报告</strong><p>角度、状态、骨骼叠加与练习建议同屏。</p></article>
+        <article><span>04</span><strong>安全边界明确</strong><p>只做筛查提示，不替代专业评估。</p></article>
+      </div>
+
+      <section class="section-block">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">RECENT SCREENINGS</p>
+            <h2>最近的检测</h2>
+          </div>
+          <p>仅保存在当前浏览器，可随时清除。</p>
+        </div>
+        <div id="historyList" class="history-list" aria-live="polite"></div>
+      </section>
+
+      <section class="boundary-card">
+        <div class="boundary-icon" aria-hidden="true">i</div>
+        <div>
+          <h2>这是一项体态筛查工具</h2>
+          <p>手机平面影像会受到站位、距离、镜头畸变与遮挡影响。结果属于估算，用于发现值得关注的对位变化和观察前后趋势；疼痛、麻木、明显不对称或近期外伤，请咨询合格专业人员。</p>
+        </div>
+      </section>
+    </section>
+
+    <section class="view" data-view="capture" aria-labelledby="captureTitle">
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">GUIDED CAPTURE</p>
+          <h1 id="captureTitle">正面自然站立</h1>
+          <p>手机竖直固定，全身进入画面。耳、肩、髋、膝、踝无遮挡。</p>
+        </div>
+        <button id="captureHelpButton" class="text-button" type="button">拍摄说明</button>
+      </div>
+
+      <div class="capture-layout">
+        <section class="camera-card">
+          <div class="camera-meta">
+            <span><i class="live-dot"></i><span id="cameraModeText">相机未开启</span></span>
+            <span id="cameraResolution">—</span>
+          </div>
+          <div id="cameraStage" class="camera-stage">
+            <video id="video" playsinline muted aria-hidden="true"></video>
+            <canvas id="cameraCanvas" aria-label="摄像头预览与人体关键点"></canvas>
+            <div id="cameraEmpty" class="camera-empty">
+              <div class="empty-figure" aria-hidden="true">
+                <svg viewBox="0 0 120 190" fill="none">
+                  <circle cx="60" cy="24" r="12" stroke="currentColor" stroke-width="2"/>
+                  <path d="M60 37v61m0-42-27 19m27-19 27 19M60 98l-19 70m19-70 19 70" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+              </div>
+              <strong>准备拍摄正面全身</strong>
+              <p>光线均匀，脚尖朝前，双臂自然下垂。建议让手机与髋部同高。</p>
+            </div>
+            <div class="guide-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+            <div id="countdownBadge" class="countdown-badge" hidden><span id="countdownNumber">3</span><small>保持不动</small></div>
+            <div id="captureToast" class="capture-toast" role="status" hidden></div>
+          </div>
+
+          <div class="camera-actions">
+            <button id="startCameraButton" class="btn btn-primary" type="button">开启相机</button>
+            <button id="switchCameraButton" class="btn btn-ghost" type="button" disabled>切换后镜头</button>
+            <button id="calibrateButton" class="btn btn-ghost" type="button" disabled>校准竖直</button>
+            <button id="shutterButton" class="shutter-button" type="button" disabled aria-label="拍摄并分析">
+              <span></span>
+            </button>
+            <button id="uploadButton" class="btn btn-ghost" type="button">选择照片</button>
+            <input id="photoInput" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+          </div>
+          <div class="mobile-live-panel" aria-live="polite" aria-label="检测指标同屏总览">
+            <div class="mobile-live-head">
+              <span>检测指标总览</span>
+              <span id="mobileLiveStatus">等待入镜</span>
+            </div>
+            <div class="mobile-quality-grid">
+              <div id="mobileQualityVertical" class="mobile-quality-item" data-state="idle">
+                <span>手机角度</span>
+                <strong>待校准</strong>
+                <small>俯仰 — · 横滚 —</small>
+              </div>
+              <div id="mobileQualityBody" class="mobile-quality-item" data-state="idle">
+                <span>全身入框</span>
+                <strong>等待入镜</strong>
+                <small>高度需达到 60%</small>
+              </div>
+              <div id="mobileQualityKeys" class="mobile-quality-item" data-state="idle">
+                <span>有效关键点</span>
+                <strong>0 / 10</strong>
+                <small>耳、肩、髋、膝、踝</small>
+              </div>
+              <div id="mobileQualityStable" class="mobile-quality-item" data-state="idle">
+                <span>站立稳定</span>
+                <strong>0.0 / 1.5s</strong>
+                <small>保持自然站立</small>
+              </div>
+            </div>
+            <div class="mobile-metric-grid">
+              <div><span>头颈侧倾</span><strong id="liveHead">—</strong></div>
+              <div><span>高低肩</span><strong id="liveShoulder">—</strong></div>
+              <div><span>躯干侧倾</span><strong id="liveTrunk">—</strong></div>
+              <div><span>骨盆侧倾</span><strong id="livePelvis">—</strong></div>
+              <div><span>膝线偏移</span><strong id="liveKnee">—</strong></div>
+            </div>
+          </div>
+          <p id="cameraHint" class="camera-hint">开启相机后，系统会实时检查机位、全身入框与站立稳定性。</p>
+        </section>
+
+        <aside class="capture-sidebar">
+          <section class="quality-card">
+            <div class="card-kicker"><span>拍摄质控</span><span id="qualityScore">0 / 4</span></div>
+            <div class="quality-list">
+              <div id="qualityModel" class="quality-item" data-state="idle">
+                <span class="quality-mark"></span><div><strong>识别模型</strong><small>等待加载</small></div>
+              </div>
+              <div id="qualityVertical" class="quality-item" data-state="idle">
+                <span class="quality-mark"></span><div><strong>手机竖直</strong><small>请先校准</small></div>
+              </div>
+              <div id="qualityBody" class="quality-item" data-state="idle">
+                <span class="quality-mark"></span><div><strong>全身与关键点</strong><small>等待检测</small></div>
+              </div>
+              <div id="qualityStable" class="quality-item" data-state="idle">
+                <span class="quality-mark"></span><div><strong>站立稳定</strong><small>保持自然站立</small></div>
+              </div>
+            </div>
+            <div class="sensor-readout">
+              <div><span>俯仰</span><strong id="pitchValue">—</strong></div>
+              <div><span>横滚</span><strong id="rollValue">—</strong></div>
+              <div><span>稳定</span><strong id="stableValue">0.0s</strong></div>
+            </div>
+          </section>
+
+          <section class="mini-tips">
+            <h2>让估算更稳定</h2>
+            <ul>
+              <li>手机固定，不要手持拍摄。</li>
+              <li>镜头与髋部同高，避免俯拍。</li>
+              <li>站在画面中央，头部到脚踝完整可见。</li>
+              <li>自然呼吸，不要刻意挺胸或夹肩。</li>
+            </ul>
+          </section>
+
+          <button id="demoCaptureButton" class="demo-link" type="button">无传感器？使用示例数据预览流程</button>
+          <button id="manualCalibrationButton" class="demo-link" type="button" hidden>无法读取传感器？使用演示校验继续拍摄</button>
+        </aside>
+      </div>
+
+      <div id="analysisOverlay" class="analysis-overlay" hidden>
+        <div class="loader-orbit"><i></i><i></i><i></i></div>
+        <strong>正在计算体态指标</strong>
+        <p>检查关键点质量，估算角度并生成骨骼叠加图。</p>
+      </div>
+    </section>
+
+    <section class="view" data-view="report" aria-labelledby="reportTitle">
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">POSTURE REPORT</p>
+          <h1 id="reportTitle">评估报告</h1>
+          <p id="reportSubtitle">完成一次检测后，这里会展示五项指标与练习建议。</p>
+        </div>
+        <div id="reportBadges" class="report-badges"></div>
+      </div>
+
+      <div id="reportEmpty" class="empty-panel">
+        <div class="empty-panel-art" aria-hidden="true">
+          <span></span><span></span><span></span>
+          <svg viewBox="0 0 160 180" fill="none">
+            <circle cx="80" cy="25" r="14" stroke="currentColor" stroke-width="2"/>
+            <path d="M80 40v60m0-42-29 20m29-20 29 20M80 100l-20 62m20-62 20 62" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <h2>还没有检测报告</h2>
+        <p>先完成一张正面全身照。质量门禁通过后才会生成评分。</p>
+        <button class="btn btn-primary" type="button" data-route="capture">去检测</button>
+      </div>
+
+      <div id="reportContent" class="report-content" hidden>
+        <div class="report-hero">
+          <section class="score-panel">
+            <p class="eyebrow">ALIGNMENT SCORE</p>
+            <div class="score-lockup">
+              <div id="scoreRing" class="score-ring" style="--score:0">
+                <div><strong id="scoreValue">—</strong><span>/ 100</span></div>
+              </div>
+              <div class="score-copy">
+                <span id="scoreGrade" class="grade-pill">—</span>
+                <h2 id="scoreSummary">等待结果</h2>
+                <p id="scoreMethod">五项分段线性加权，仅在质控通过后计算。</p>
+              </div>
+            </div>
+            <div id="reportTags" class="tag-list"></div>
+          </section>
+
+          <section class="overlay-panel">
+            <div class="panel-title">
+              <div><span>骨骼叠加</span><small>虚线为参考，实线为识别连线</small></div>
+              <span id="overlayQuality" class="soft-badge">—</span>
+            </div>
+            <div class="overlay-image-wrap">
+              <img id="overlayImage" alt="原图上的体态关键点与参考线叠加">
+            </div>
+          </section>
+        </div>
+
+        <div class="report-grid">
+          <section class="metrics-panel">
+            <div class="panel-title">
+              <div><span>五项指标</span><small>角度为二维图像估算</small></div>
+              <span class="soft-badge">正面视图</span>
+            </div>
+            <div id="metricList" class="metric-list"></div>
+          </section>
+
+          <section class="radar-panel">
+            <div class="panel-title">
+              <div><span>指标概览</span><small>越靠外越接近参考范围</small></div>
+            </div>
+            <svg id="radarChart" viewBox="0 0 320 300" role="img" aria-label="五项指标雷达图"></svg>
+          </section>
+        </div>
+
+        <section class="plan-preview">
+          <div>
+            <p class="eyebrow">NEXT STEP</p>
+            <h2 id="planTitle">基础对位与稳定训练</h2>
+            <p id="planSummary">根据本次关注标签匹配低负荷、对称性的练习。</p>
+          </div>
+          <div class="plan-meta">
+            <span><strong id="planDuration">—</strong><small>分钟</small></span>
+            <span><strong id="planExercises">—</strong><small>个动作</small></span>
+          </div>
+          <button class="btn btn-primary btn-large" type="button" data-route="training">开始跟练 <span>→</span></button>
+        </section>
+
+        <p id="reportDisclaimer" class="fine-print"></p>
+      </div>
+    </section>
+
+    <section class="view" data-view="training" aria-labelledby="trainingTitle">
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">GUIDED EXERCISE</p>
+          <h1 id="trainingTitle">基础对位与稳定训练</h1>
+          <p id="trainingSubtitle">根据本次体态关注标签生成的一般性练习。</p>
+        </div>
+        <span id="trainingDurationBadge" class="soft-badge">等待报告</span>
+      </div>
+
+      <div id="trainingEmpty" class="empty-panel">
+        <div class="empty-panel-art exercise-art" aria-hidden="true">↗</div>
+        <h2>报告生成后可开始跟练</h2>
+        <p>训练动作会根据关注标签匹配，最多展示四个动作。</p>
+        <button class="btn btn-primary" type="button" data-route="report">查看报告</button>
+      </div>
+
+      <div id="trainingContent" class="training-content" hidden>
+        <section class="training-player">
+          <div class="player-top">
+            <span id="exerciseIndex">动作 1 / 4</span>
+            <span id="exerciseGoal">—</span>
+          </div>
+          <div class="exercise-visual">
+            <div class="breath-ring"><i></i><i></i></div>
+            <div class="exercise-glyph" aria-hidden="true">◎</div>
+          </div>
+          <div class="exercise-title">
+            <p id="exerciseSets">—</p>
+            <h2 id="exerciseName">选择动作后开始</h2>
+          </div>
+          <div class="timer-display" aria-live="polite">
+            <strong id="timerValue">00:00</strong>
+            <span id="timerLabel">准备开始</span>
+          </div>
+          <div class="timer-track"><i id="timerProgress"></i></div>
+          <div class="player-actions">
+            <button id="previousExercise" class="icon-button" type="button" aria-label="上一个动作">←</button>
+            <button id="toggleExercise" class="btn btn-primary btn-large" type="button">开始计时</button>
+            <button id="nextExercise" class="icon-button" type="button" aria-label="下一个动作">→</button>
+          </div>
+        </section>
+
+        <aside class="training-sidebar">
+          <section class="cue-card">
+            <div class="card-kicker"><span>动作要点</span><span>保持自然呼吸</span></div>
+            <ul id="exerciseCues"></ul>
+          </section>
+          <section class="safety-card">
+            <h2>停止条件</h2>
+            <p id="trainingSafety">出现疼痛、麻木、头晕或不适时立即停止。</p>
+          </section>
+          <section class="exercise-list-card">
+            <div class="card-kicker"><span>本次动作</span><span id="completedCount">0 完成</span></div>
+            <div id="exerciseList" class="exercise-list"></div>
+          </section>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>Align · 手机影像体态估算原型</span>
+    <span>不作为医学诊断或治疗依据</span>
+  </footer>
+
+  <dialog id="helpDialog" class="help-dialog">
+    <button id="closeHelpButton" class="dialog-close" type="button" aria-label="关闭">×</button>
+    <p class="eyebrow">CAPTURE GUIDE</p>
+    <h2>怎样拍出可用的正面照片</h2>
+    <ol>
+      <li>把手机固定在支架上，镜头与髋部大致同高。</li>
+      <li>人与人保持约 2–3 米距离，头顶到脚踝完整进入画面。</li>
+      <li>在页面提示手机竖直时，点击“校准竖直”。</li>
+      <li>自然站立，双脚与髋同宽，视线平视，双臂放松。</li>
+      <li>保持约 1.5 秒，等待 3 秒倒计时后自动拍摄。</li>
+    </ol>
+    <p class="fine-print">若使用相册照片，请选择机位稳定、无遮挡、未经裁切的正面全身照片。照片仅用于本次分析，不在服务端持久化。</p>
+  </dialog>
+
+  <script type="module" src="./web/app.js?v=20261214c"></script>
+</body>
+</html>

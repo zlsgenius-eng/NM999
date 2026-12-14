@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0a1918">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><rect width=%2264%22 height=%2264%22 rx=%2216%22 fill=%22%230d201d%22/><circle cx=%2232%22 cy=%2214%22 r=%227%22 fill=%22%2379f2bd%22/><path d=%22M32 24v18m0-10-12 7m12-7 12 7M32 42l-8 14m8-14 8 14%22 stroke=%22%2379f2bd%22 stroke-width=%225%22 stroke-linecap=%22round%22/></svg>">
+  <title>体态哨兵 · MediaPipe 实时骨骼检测（独立版）</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #071311;
+      --panel: #0d201d;
+      --panel-2: #122924;
+      --line: rgba(207, 255, 232, 0.12);
+      --text: #effcf6;
+      --muted: #96b5aa;
+      --mint: #79f2bd;
+      --mint-dark: #173e32;
+      --amber: #ffc971;
+      --danger: #ff5c64;
+      --danger-bg: rgba(95, 17, 25, 0.94);
+      --shadow: 0 24px 70px rgba(0, 0, 0, 0.28);
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--text);
+      background: radial-gradient(circle at 12% 0%, #153a30 0, transparent 34rem), var(--bg);
+    }
+    button { font: inherit; }
+    button:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; }
+    .shell { width: min(1240px, calc(100% - 40px)); margin: 0 auto; padding: 28px 0 36px; }
+    .topbar, .brand, .engine-status, .camera-head, .controls, .status-row, .privacy {
+      display: flex; align-items: center;
+    }
+    .topbar { justify-content: space-between; gap: 20px; margin-bottom: 38px; }
+    .brand { gap: 12px; font-weight: 750; letter-spacing: 0.04em; }
+    .brand-mark {
+      display: grid; place-items: center; width: 40px; height: 40px;
+      border: 1px solid rgba(121, 242, 189, 0.35); border-radius: 13px; color: var(--mint);
+      background: rgba(121, 242, 189, 0.08);
+    }
+    .brand small { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; letter-spacing: 0.18em; }
+    .engine-status { gap: 8px; color: var(--muted); font-size: 13px; }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 5px rgba(150, 181, 170, 0.08); }
+    .engine-status.ready .status-dot, .live-badge.active .status-dot { background: var(--mint); box-shadow: 0 0 0 5px rgba(121, 242, 189, 0.1); }
+    .engine-status.error .status-dot { background: var(--danger); }
+    .hero { max-width: 760px; margin-bottom: 28px; }
+    .eyebrow { margin: 0 0 10px; color: var(--mint); font-size: 12px; font-weight: 700; letter-spacing: 0.18em; }
+    h1 { margin: 0; font-size: clamp(30px, 4.4vw, 52px); line-height: 1.12; letter-spacing: -0.04em; }
+    .hero p:last-child { margin: 14px 0 0; color: var(--muted); font-size: 15px; line-height: 1.8; }
+    .error-box {
+      margin-bottom: 18px; padding: 14px 16px; border: 1px solid rgba(255, 92, 100, 0.45);
+      border-radius: 14px; color: #ffd7d9; background: rgba(255, 92, 100, 0.09); line-height: 1.6;
+    }
+    .workspace { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(280px, 0.8fr); gap: 20px; align-items: start; }
+    .card { border: 1px solid var(--line); border-radius: 22px; background: rgba(13, 32, 29, 0.92); box-shadow: var(--shadow); overflow: hidden; }
+    .camera-head { justify-content: space-between; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--line); }
+    .camera-title { font-size: 14px; font-weight: 650; }
+    .live-badge { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+    .stage { position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 68vh; background: #06100f; overflow: hidden; }
+    video { position: absolute; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
+    canvas { display: block; width: 100%; height: 100%; }
+    .empty-state {
+      position: absolute; inset: 0; display: grid; place-content: center; justify-items: center;
+      padding: 30px; text-align: center; background: linear-gradient(145deg, rgba(18, 49, 41, 0.76), rgba(6, 16, 15, 0.94));
+    }
+    .body-icon { width: 76px; height: 76px; margin-bottom: 16px; color: var(--mint); opacity: 0.82; }
+    .empty-state strong { font-size: 18px; }
+    .empty-state p { max-width: 330px; margin: 9px 0 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
+    .warning {
+      position: absolute; z-index: 3; top: 22px; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 12px; min-width: min(330px, calc(100% - 32px));
+      padding: 16px 22px; border: 2px solid #ff9197; border-radius: 16px;
+      color: #fff; background: var(--danger-bg); box-shadow: 0 10px 40px rgba(255, 30, 45, 0.34);
+      animation: pulse 1.2s ease-in-out infinite alternate;
+    }
+    .warning-icon { display: grid; place-items: center; flex: 0 0 34px; height: 34px; border-radius: 50%; color: var(--danger-bg); background: #fff; font-size: 23px; font-weight: 900; }
+    .warning strong { display: block; color: #ff747b; font-size: 25px; letter-spacing: 0.08em; }
+    .warning small { display: block; margin-top: 3px; color: #ffd9db; }
+    @keyframes pulse { from { box-shadow: 0 10px 32px rgba(255, 30, 45, 0.22); } to { box-shadow: 0 10px 52px rgba(255, 30, 45, 0.48); } }
+    .controls { gap: 10px; flex-wrap: wrap; padding: 16px 18px; }
+    .btn { min-height: 46px; padding: 0 20px; border: 0; border-radius: 12px; cursor: pointer; font-weight: 700; transition: transform 0.18s, opacity 0.18s; }
+    .btn:hover:not(:disabled) { transform: translateY(-1px); }
+    .btn:disabled { cursor: not-allowed; opacity: 0.42; }
+    .btn-primary { color: #082119; background: var(--mint); }
+    .btn-secondary { color: var(--text); background: #263b36; }
+    .threshold-chip { margin-left: auto; color: var(--muted); font-size: 12px; }
+    .threshold-chip b { color: var(--amber); font-size: 15px; }
+    .sidebar { display: grid; gap: 16px; }
+    .posture-card { padding: 22px; }
+    .section-label { margin: 0 0 16px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.14em; }
+    .status-row { gap: 12px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+    .posture-symbol { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; color: var(--mint); background: var(--mint-dark); font-size: 22px; }
+    .posture-state { font-size: 20px; font-weight: 750; }
+    .posture-detail { margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .posture-card.warning-state { border-color: rgba(255, 92, 100, 0.65); }
+    .posture-card.warning-state .posture-symbol { color: #ffd6d8; background: rgba(255, 92, 100, 0.18); }
+    .posture-card.warning-state .posture-state { color: var(--danger); }
+    .angles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+    .angle-box { padding: 15px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-2); }
+    .angle-box span { display: block; color: var(--muted); font-size: 12px; }
+    .angle-box strong { display: block; margin-top: 8px; font-size: 29px; font-variant-numeric: tabular-nums; }
+    .angle-box.over { border-color: rgba(255, 92, 100, 0.55); background: rgba(255, 92, 100, 0.08); }
+    .angle-box.over strong { color: var(--danger); }
+    .formula { margin: 16px 0 0; color: var(--muted); font-size: 12px; line-height: 1.8; }
+    .formula code { color: var(--amber); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .info-card { padding: 20px 22px; }
+    .info-card h2 { margin: 0 0 12px; font-size: 14px; }
+    .info-list { margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: 12px; line-height: 1.8; }
+    .info-list li { position: relative; padding-left: 16px; margin-top: 8px; }
+    .info-list li::before { content: ""; position: absolute; left: 0; top: 0.75em; width: 5px; height: 5px; border-radius: 50%; background: var(--mint); }
+    .privacy { gap: 10px; padding: 16px 18px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+    .privacy svg { flex: 0 0 23px; color: var(--mint); }
+    .footnote { margin: 20px 2px 0; color: var(--muted); font-size: 11px; line-height: 1.8; }
+    @media (max-width: 880px) {
+      .workspace { grid-template-columns: 1fr; }
+      .sidebar { grid-template-columns: 1fr 1fr; }
+      .posture-card { grid-row: span 2; }
+      .stage { max-height: none; }
+    }
+    @media (max-width: 580px) {
+      .shell { width: min(100% - 24px, 1240px); padding-top: 18px; }
+      .topbar { margin-bottom: 28px; }
+      .engine-status { max-width: 130px; text-align: right; }
+      .sidebar { grid-template-columns: 1fr; }
+      .posture-card { grid-row: auto; }
+      .threshold-chip { width: 100%; margin: 4px 0 0; }
+      .controls .btn { flex: 1; }
+      .warning { top: 12px; padding: 12px 16px; }
+      .warning strong { font-size: 21px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="25" height="25" viewBox="0 0 25 25" fill="none"><circle cx="12.5" cy="4" r="2.4" fill="currentColor"/><path d="M12.5 7v7m0-4-6 3m6-3 6 3m-6 1-4 7m4-7 4 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </div>
+        <div>体态哨兵<small>POSTURE MONITOR</small></div>
+      </div>
+      <div id="engineStatus" class="engine-status" role="status"><span class="status-dot"></span><span id="engineText">模型加载中</span></div>
+    </header>
+
+    <section class="hero">
+      <p class="eyebrow">MEDIAPIPE · ON-DEVICE AI</p>
+      <h1>实时看见，你的体态。</h1>
+      <p>调用本机摄像头提取 33 个人体关键点，实时观察耳部与肩部连线。任一有效侧平均角度超过 15°，即刻提醒。</p>
+    </section>
+
+    <div id="errorBox" class="error-box" role="alert" hidden></div>
+
+    <main class="workspace">
+      <section class="card" aria-label="摄像头实时检测区">
+        <div class="camera-head">
+          <span class="camera-title">实时骨骼画面</span>
+          <span id="liveBadge" class="live-badge"><span class="status-dot"></span><span id="liveText">等待开启</span></span>
+        </div>
+        <div id="stage" class="stage">
+          <video id="video" muted playsinline aria-hidden="true"></video>
+          <canvas id="canvas" width="960" height="720" aria-label="镜像摄像头画面与人体骨骼连线"></canvas>
+          <div id="emptyState" class="empty-state">
+            <svg class="body-icon" viewBox="0 0 80 80" fill="none" aria-hidden="true"><circle cx="40" cy="14" r="7" stroke="currentColor" stroke-width="2"/><path d="M40 22v25m0-17-18 9m18-9 18 9M40 47 29 68m11-21 11 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9 25V12a3 3 0 0 1 3-3h13m30 0h13a3 3 0 0 1 3 3v13M9 55v13a3 3 0 0 0 3 3h13m30 0h13a3 3 0 0 0 3-3V55" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity=".45"/></svg>
+            <strong>准备开始体态检测</strong>
+            <p>点击“开启摄像头”并允许浏览器使用相机。请让耳部和肩部完整入镜，保持自然站立。</p>
+          </div>
+          <div id="warning" class="warning" role="alert" aria-live="assertive" hidden>
+            <span class="warning-icon" aria-hidden="true">!</span>
+            <div><strong>注意体态</strong><small>耳肩连线角度已超过 15°</small></div>
+          </div>
+        </div>
+        <div class="controls">
+          <button id="startButton" class="btn btn-primary" type="button" disabled>模型加载中…</button>
+          <button id="stopButton" class="btn btn-secondary" type="button" disabled>停止检测</button>
+          <span class="threshold-chip">提醒阈值 <b>&gt; 15°</b> · 10 帧平滑</span>
+        </div>
+      </section>
+
+      <aside class="sidebar">
+        <section id="postureCard" class="card posture-card">
+          <p class="section-label">POSTURE STATUS</p>
+          <div class="status-row">
+            <div id="postureSymbol" class="posture-symbol" aria-hidden="true">◎</div>
+            <div><div id="postureState" class="posture-state">等待检测</div><div id="postureDetail" class="posture-detail">开启摄像头后开始分析</div></div>
+          </div>
+          <div class="angles">
+            <div id="leftBox" class="angle-box"><span>左侧耳肩角</span><strong id="leftAngle">--°</strong></div>
+            <div id="rightBox" class="angle-box"><span>右侧耳肩角</span><strong id="rightAngle">--°</strong></div>
+          </div>
+          <p class="formula">相对竖直方向夹角：<code>atan2(|Δx|, |Δy|)</code><br>仅使用可见度 ≥ 0.60 的关键点；左右任一有效侧超阈值即提醒。</p>
+        </section>
+
+        <section class="card info-card">
+          <h2>如何获得更稳定的读数</h2>
+          <ul class="info-list">
+            <li>摄像头尽量与肩部同高，避免俯拍或仰拍。</li>
+            <li>正面适合观察头颈侧倾；侧面更适合观察头前引。</li>
+            <li>耳部、肩部被遮挡时不计算，不会按 0° 误报。</li>
+          </ul>
+        </section>
+
+        <div class="card privacy">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3m-11 0h12v10H6V10Z" stroke="currentColor" stroke-width="1.8"/><path d="M12 14v2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span>画面仅在本机浏览器处理，不上传、不录像、不保存。停止检测即关闭摄像头。</span>
+        </div>
+      </aside>
+    </main>
+
+    <p class="footnote">说明：MediaPipe 的 ear / shoulder 关键点分别近似耳垂与肩峰位置；本页计算的是二维图像角度，会受拍摄角度和遮挡影响，仅用于一般体态提醒，不构成医疗诊断。</p>
+  </div>
+
+  <script type="module">
+    const VISION_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs';
+    const WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm';
+    const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+    const ANGLE_THRESHOLD_DEG = 15;
+    const MIN_VISIBILITY = 0.60;
+    const SMOOTHING_FRAMES = 10;
+    const SIDES = [
+      { name: 'left', ear: 7, shoulder: 11 },
+      { name: 'right', ear: 8, shoulder: 12 },
+    ];
+
+    const elements = {
+      video: document.getElementById('video'), canvas: document.getElementById('canvas'),
+      stage: document.getElementById('stage'), empty: document.getElementById('emptyState'),
+      start: document.getElementById('startButton'), stop: document.getElementById('stopButton'),
+      warning: document.getElementById('warning'), error: document.getElementById('errorBox'),
+      engine: document.getElementById('engineStatus'), engineText: document.getElementById('engineText'),
+      live: document.getElementById('liveBadge'), liveText: document.getElementById('liveText'),
+      card: document.getElementById('postureCard'), symbol: document.getElementById('postureSymbol'),
+      state: document.getElementById('postureState'), detail: document.getElementById('postureDetail'),
+      leftAngle: document.getElementById('leftAngle'), rightAngle: document.getElementById('rightAngle'),
+      leftBox: document.getElementById('leftBox'), rightBox: document.getElementById('rightBox'),
+    };
+    const context = elements.canvas.getContext('2d');
+    let PoseLandmarkerClass;
+    let poseLandmarker;
+    let drawingUtils;
+    let DrawingUtilsClass;
+    let modelPromise;
+    let mediaStream;
+    let animationId = 0;
+    let isRunning = false;
+    let isStarting = false;
+    let lastVideoTime = -1;
+    let lastTimestamp = 0;
+    let latestLandmarks = null;
+    const angleHistory = { left: [], right: [] };
+    const smoothedAngles = { left: null, right: null };
+
+    function calculateEarShoulderAngle(ear, shoulder) {
+      const deltaX = Math.abs(ear.x - shoulder.x);
+      const deltaY = Math.abs(ear.y - shoulder.y);
+      return Math.atan2(deltaX, deltaY) * 180 / Math.PI;
+    }
+
+    function isUsableLandmark(point) {
+      return point && Number.isFinite(point.x) && Number.isFinite(point.y) &&
+        (point.visibility === undefined || point.visibility >= MIN_VISIBILITY);
+    }
+
+    function smoothAngle(side, angle) {
+      const history = angleHistory[side];
+      history.push(angle);
+      if (history.length > SMOOTHING_FRAMES) {
+        history.shift();
+      }
+      return history.reduce((sum, value) => sum + value, 0) / history.length;
+    }
+
+    function updateMeasurements(landmarks) {
+      for (const side of SIDES) {
+        const ear = landmarks?.[side.ear];
+        const shoulder = landmarks?.[side.shoulder];
+        const output = elements[`${side.name}Angle`];
+        const box = elements[`${side.name}Box`];
+        if (!isUsableLandmark(ear) || !isUsableLandmark(shoulder)) {
+          smoothedAngles[side.name] = null;
+          angleHistory[side.name] = [];
+          output.textContent = '--°';
+          box.classList.remove('over');
+          continue;
+        }
+        const angle = calculateEarShoulderAngle(ear, shoulder);
+        const average = smoothAngle(side.name, angle);
+        smoothedAngles[side.name] = average;
+        output.textContent = `${average.toFixed(1)}°`;
+        box.classList.toggle('over', average > ANGLE_THRESHOLD_DEG);
+      }
+      const validAngles = Object.values(smoothedAngles).filter((angle) => angle !== null);
+      const shouldWarn = validAngles.some((angle) => angle > ANGLE_THRESHOLD_DEG);
+      elements.warning.hidden = !shouldWarn;
+      elements.card.classList.toggle('warning-state', shouldWarn);
+      if (shouldWarn) {
+        elements.state.textContent = '注意体态';
+        elements.detail.textContent = '请放松肩颈，轻轻回到中立位';
+        elements.symbol.textContent = '!';
+      } else if (validAngles.length > 0) {
+        elements.state.textContent = '体态良好';
+        elements.detail.textContent = '当前有效耳肩角均在 15° 以内';
+        elements.symbol.textContent = '✓';
+      } else {
+        elements.state.textContent = '等待关键点';
+        elements.detail.textContent = '请让耳部与肩部完整入镜';
+        elements.symbol.textContent = '◎';
+      }
+    }
+
+    function resetMeasurements() {
+      latestLandmarks = null;
+      for (const side of SIDES) {
+        angleHistory[side.name] = [];
+        smoothedAngles[side.name] = null;
+        elements[`${side.name}Angle`].textContent = '--°';
+        elements[`${side.name}Box`].classList.remove('over');
+      }
+      elements.warning.hidden = true;
+      elements.card.classList.remove('warning-state');
+      elements.state.textContent = '等待检测';
+      elements.detail.textContent = isRunning ? '正在寻找人体关键点' : '开启摄像头后开始分析';
+      elements.symbol.textContent = '◎';
+    }
+
+    function toCanvasPoint(point) {
+      return { x: (1 - point.x) * elements.canvas.width, y: point.y * elements.canvas.height };
+    }
+
+    function drawHighlightedMeasurements(landmarks) {
+      const width = elements.canvas.width;
+      const height = elements.canvas.height;
+      const scale = Math.max(width, height) / 720;
+      for (const side of SIDES) {
+        const ear = landmarks[side.ear];
+        const shoulder = landmarks[side.shoulder];
+        if (!isUsableLandmark(ear) || !isUsableLandmark(shoulder)) {
+          continue;
+        }
+        const earPoint = toCanvasPoint(ear);
+        const shoulderPoint = toCanvasPoint(shoulder);
+        const isOver = (smoothedAngles[side.name] ?? 0) > ANGLE_THRESHOLD_DEG;
+        context.save();
+        context.strokeStyle = isOver ? '#ff5c64' : '#ffc971';
+        context.lineWidth = 5 * scale;
+        context.lineCap = 'round';
+        context.setLineDash([8 * scale, 6 * scale]);
+        context.beginPath();
+        context.moveTo(shoulderPoint.x, shoulderPoint.y);
+        context.lineTo(shoulderPoint.x, earPoint.y);
+        context.stroke();
+        context.setLineDash([]);
+        context.beginPath();
+        context.moveTo(shoulderPoint.x, shoulderPoint.y);
+        context.lineTo(earPoint.x, earPoint.y);
+        context.stroke();
+        for (const point of [earPoint, shoulderPoint]) {
+          context.beginPath();
+          context.arc(point.x, point.y, 7 * scale, 0, Math.PI * 2);
+          context.fillStyle = '#ffffff';
+          context.fill();
+          context.lineWidth = 3 * scale;
+          context.stroke();
+        }
+        context.restore();
+      }
+    }
+
+    function drawFrame() {
+      const width = elements.canvas.width;
+      const height = elements.canvas.height;
+      context.clearRect(0, 0, width, height);
+      context.save();
+      context.translate(width, 0);
+      context.scale(-1, 1);
+      context.drawImage(elements.video, 0, 0, width, height);
+      context.restore();
+      if (!latestLandmarks) {
+        return;
+      }
+      const mirroredLandmarks = latestLandmarks.map((point) => ({ ...point, x: 1 - point.x }));
+      drawingUtils.drawConnectors(mirroredLandmarks, PoseLandmarkerClass.POSE_CONNECTIONS, {
+        color: 'rgba(121, 242, 189, 0.9)', lineWidth: Math.max(width, height) / 220,
+      });
+      drawingUtils.drawLandmarks(mirroredLandmarks, {
+        color: '#ffffff', fillColor: '#14745a', lineWidth: 1, radius: Math.max(width, height) / 180,
+      });
+      drawHighlightedMeasurements(latestLandmarks);
+    }
+
+    function renderLoop() {
+      if (!isRunning) {
+        return;
+      }
+      try {
+        if (elements.video.readyState >= 2 && elements.video.currentTime !== lastVideoTime) {
+          lastVideoTime = elements.video.currentTime;
+          const now = Math.max(performance.now(), lastTimestamp + 0.01);
+          lastTimestamp = now;
+          const result = poseLandmarker.detectForVideo(elements.video, now);
+          latestLandmarks = result.landmarks?.[0] ?? null;
+          updateMeasurements(latestLandmarks);
+        }
+        if (elements.video.readyState >= 2) {
+          drawFrame();
+        }
+        animationId = requestAnimationFrame(renderLoop);
+      } catch (error) {
+        console.error('Pose detection failed:', error);
+        stopCamera();
+        showError('实时检测已中断。请关闭其他占用相机的应用后重试；若持续失败，可换用最新版 Chrome 或 Edge。');
+      }
+    }
+
+    function showError(message) {
+      elements.error.textContent = message;
+      elements.error.hidden = false;
+    }
+
+    function cameraErrorMessage(error) {
+      const messages = {
+        NotAllowedError: '摄像头权限被拒绝。请在浏览器地址栏的相机权限设置中允许访问，然后重试。',
+        NotFoundError: '未检测到可用摄像头。请连接相机后重试。',
+        NotReadableError: '摄像头暂时无法读取，可能正被其他应用占用。请关闭占用程序后重试。',
+        OverconstrainedError: '摄像头不支持请求的视频规格，请更换设备后重试。',
+        SecurityError: '浏览器阻止了相机访问。请通过 localhost 或 HTTPS 打开本页面。',
+      };
+      return messages[error?.name] ?? `无法开启摄像头：${error?.message || '请检查设备与浏览器权限。'}`;
+    }
+
+    async function createLandmarker(vision, delegate) {
+      return PoseLandmarkerClass.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: MODEL_URL, delegate },
+        runningMode: 'VIDEO', numPoses: 1,
+        minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5,
+        minTrackingConfidence: 0.5, outputSegmentationMasks: false,
+      });
+    }
+
+    async function prepareModel() {
+      if (poseLandmarker) {
+        return true;
+      }
+      if (modelPromise) {
+        return modelPromise;
+      }
+      elements.start.disabled = true;
+      elements.start.textContent = '模型加载中…';
+      elements.engine.className = 'engine-status';
+      elements.engineText.textContent = '模型加载中';
+      modelPromise = (async () => {
+        try {
+          const visionModule = await import(VISION_URL);
+          PoseLandmarkerClass = visionModule.PoseLandmarker;
+          DrawingUtilsClass = visionModule.DrawingUtils;
+          const vision = await visionModule.FilesetResolver.forVisionTasks(WASM_URL);
+          try {
+            poseLandmarker = await createLandmarker(vision, 'GPU');
+            elements.engineText.textContent = 'MediaPipe · GPU 就绪';
+          } catch (gpuError) {
+            console.warn('GPU unavailable, switching to CPU:', gpuError);
+            poseLandmarker = await createLandmarker(vision, 'CPU');
+            elements.engineText.textContent = 'MediaPipe · CPU 就绪';
+          }
+          drawingUtils = new DrawingUtilsClass(context);
+          elements.engine.className = 'engine-status ready';
+          elements.start.disabled = false;
+          elements.start.textContent = '开启摄像头';
+          elements.error.hidden = true;
+          return true;
+        } catch (error) {
+          console.error('MediaPipe initialization failed:', error);
+          elements.engine.className = 'engine-status error';
+          elements.engineText.textContent = '模型加载失败';
+          elements.start.disabled = false;
+          elements.start.textContent = '重试加载';
+          showError('AI 模型加载失败。请检查网络能否访问 jsDelivr 与 Google Storage，然后点击“重试加载”。');
+          return false;
+        } finally {
+          modelPromise = null;
+        }
+      })();
+      return modelPromise;
+    }
+
+    async function startCamera() {
+      if (isRunning || isStarting) {
+        return;
+      }
+      isStarting = true;
+      elements.error.hidden = true;
+      const ready = await prepareModel();
+      if (!ready) {
+        isStarting = false;
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        showError('当前浏览器无法调用摄像头。请使用最新版 Chrome 或 Edge，并通过 localhost 或 HTTPS 打开页面。');
+        isStarting = false;
+        return;
+      }
+      elements.start.disabled = true;
+      elements.start.textContent = '请求相机权限…';
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+        });
+        await new Promise((resolve, reject) => {
+          elements.video.onloadedmetadata = async () => {
+            try {
+              await elements.video.play();
+              resolve();
+            } catch (error) {
+              reject(error);
+            }
+          };
+          elements.video.onerror = () => reject(new Error('视频流加载失败'));
+          elements.video.srcObject = mediaStream;
+        });
+        const width = elements.video.videoWidth;
+        const height = elements.video.videoHeight;
+        if (!width || !height) {
+          throw new Error('摄像头未返回有效画面尺寸');
+        }
+        elements.canvas.width = width;
+        elements.canvas.height = height;
+        elements.stage.style.aspectRatio = `${width} / ${height}`;
+        elements.empty.hidden = true;
+        elements.live.className = 'live-badge active';
+        elements.liveText.textContent = '实时检测中';
+        elements.stop.disabled = false;
+        elements.start.textContent = '摄像头已开启';
+        lastVideoTime = -1;
+        lastTimestamp = 0;
+        isRunning = true;
+        resetMeasurements();
+        mediaStream.getVideoTracks()[0]?.addEventListener('ended', () => {
+          if (isRunning) {
+            stopCamera();
+            showError('摄像头连接已结束。请重新开启检测。');
+          }
+        }, { once: true });
+        animationId = requestAnimationFrame(renderLoop);
+      } catch (error) {
+        console.error('Camera startup failed:', error);
+        mediaStream?.getTracks().forEach((track) => track.stop());
+        mediaStream = null;
+        elements.video.srcObject = null;
+        showError(cameraErrorMessage(error));
+        elements.start.disabled = false;
+        elements.start.textContent = '开启摄像头';
+      } finally {
+        isStarting = false;
+      }
+    }
+
+    function stopCamera() {
+      isRunning = false;
+      cancelAnimationFrame(animationId);
+      mediaStream?.getTracks().forEach((track) => track.stop());
+      mediaStream = null;
+      elements.video.pause();
+      elements.video.srcObject = null;
+      context.clearRect(0, 0, elements.canvas.width, elements.canvas.height);
+      elements.empty.hidden = false;
+      elements.live.className = 'live-badge';
+      elements.liveText.textContent = '等待开启';
+      elements.start.disabled = !poseLandmarker;
+      elements.start.textContent = poseLandmarker ? '开启摄像头' : '重试加载';
+      elements.stop.disabled = true;
+      resetMeasurements();
+    }
+
+    elements.start.addEventListener('click', startCamera);
+    elements.stop.addEventListener('click', stopCamera);
+    window.addEventListener('pagehide', stopCamera);
+    prepareModel();
+  </script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+.DS_Store
+backend/.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.playwright-mcp/
+node_modules/
+dist/
+tools/
+.workbuddy/
+*.zip
+*.zip.sha256
+手机扫码.png

@@ -1,0 +1,37 @@
+{
+  "name": "Align 体态评估",
+  "appid": "",
+  "description": "手机影像体态筛查、评估报告与一般性跟练原型",
+  "versionName": "0.1.0",
+  "versionCode": "100",
+  "transformPx": false,
+  "app-plus": {
+    "usingComponents": true,
+    "modules": {
+      "Camera": {}
+    },
+    "permissions": {
+      "Camera": {}
+    }
+  },
+  "mp-weixin": {
+    "appid": "",
+    "setting": {
+      "urlCheck": false
+    },
+    "permission": {
+      "scope.camera": {
+        "desc": "用于拍摄正面全身照片并完成体态关键点分析"
+      }
+    },
+    "requiredPrivateInfos": [
+      "chooseMedia"
+    ]
+  },
+  "h5": {
+    "router": {
+      "mode": "hash"
+    }
+  },
+  "vueVersion": "3"
+}

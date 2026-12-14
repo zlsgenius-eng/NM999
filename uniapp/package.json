@@ -1,0 +1,10 @@
+{
+  "name": "align-uniapp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Align 体态评估 Uni-app 移动端原型",
+  "scripts": {
+    "test:syntax": "node --check main.js && node --check common/api.js && node --check common/demo-report.js && node --check common/pose.js && node --check common/sensor.js && node --check common/storage.js"
+  }
+}
