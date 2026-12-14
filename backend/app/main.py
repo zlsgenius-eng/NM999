@@ -10,8 +10,9 @@ from fastapi.staticfiles import StaticFiles
 
 from app import ALGORITHM_VERSION
 from app.errors import ApiError
-from app.models import AnalysisPayload, AnalysisRequest
+from app.models import AnalysisPayload, AnalysisRequest, ControlCommandRequest, ControlTelemetry
 from app.services.analysis import analyze_posture
+from app.services.control import control_store
 from app.services.overlay import MAX_IMAGE_BYTES, decode_base64_image, load_image
 from app.services.training import list_training_exercises
 
@@ -64,6 +65,28 @@ def health():
 @app.get("/api/v1/training-plans")
 def training_plans():
     return {"items": list_training_exercises(), "disclaimer": "一般性训练动作目录，不代表个体化康复处方。"}
+
+
+@app.post("/api/v1/control/sessions")
+def create_control_session():
+    session = control_store.create()
+    session["phone_path"] = f"/?control={session['session_id']}#capture"
+    return session
+
+
+@app.get("/api/v1/control/sessions/{session_id}")
+def get_control_session(session_id: str):
+    return control_store.get(session_id)
+
+
+@app.post("/api/v1/control/sessions/{session_id}/telemetry")
+def post_control_telemetry(session_id: str, telemetry: ControlTelemetry):
+    return control_store.ingest(session_id, telemetry)
+
+
+@app.post("/api/v1/control/sessions/{session_id}/commands")
+def post_control_command(session_id: str, request: ControlCommandRequest):
+    return {"command": control_store.enqueue(session_id, request.action)}
 
 
 @app.post("/api/v1/analyses")

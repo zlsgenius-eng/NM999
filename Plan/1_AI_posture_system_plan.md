@@ -162,7 +162,7 @@
 ## 完成记录
 
 - Web 主入口为 `index.html`，由 FastAPI 根路径同源托管；上一版实时单页保留为 `realtime.html`。
-- 后端共 26 项测试通过；`pip check` 与 `pip-audit --local` 通过。
+- 后端共 30 项测试通过；`pip check` 与 `pip-audit --local` 通过。
 - Web 纯函数共 7 项测试通过。
 - Uni-app 的 JS、JSON 和 Vue SFC template/script 编译校验通过。
 - 下一动作：接入经审核的移动端姿态模型，并用真实手机照片与真机完成误差、传感器和相机兼容性验证。

@@ -10,7 +10,6 @@ BACKEND_PID=""
 TUNNEL_PID=""
 API_PORT=""
 STARTED_BACKEND="0"
-QR_FILE=""
 
 cleanup() {
   if [[ -n "$TUNNEL_PID" ]]; then
@@ -18,9 +17,6 @@ cleanup() {
   fi
   if [[ "$STARTED_BACKEND" == "1" && -n "$BACKEND_PID" ]]; then
     kill "$BACKEND_PID" >/dev/null 2>&1 || true
-  fi
-  if [[ -n "$QR_FILE" ]]; then
-    rm -f "$QR_FILE"
   fi
   rm -rf "$LOG_DIR"
 }
@@ -166,44 +162,27 @@ if [[ -z "$PHONE_URL" ]]; then
   exit 1
 fi
 
-printf '%s' "$PHONE_URL" | pbcopy 2>/dev/null || true
-QR_FILE="$PROJECT_DIR/手机扫码.png"
-ENCODED_URL="$("$BACKEND_DIR/.venv/bin/python" -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$PHONE_URL")"
-if curl --max-time 15 --fail --silent --show-error \
-  "https://api.qrserver.com/v1/create-qr-code/?size=480x480&margin=12&data=${ENCODED_URL}" \
-  -o "$QR_FILE" 2>/dev/null; then
-  open "$QR_FILE" >/dev/null 2>&1 || true
-fi
+CONTROL_URL="${PHONE_URL}/?pc=1#control"
+printf '%s' "$CONTROL_URL" | pbcopy 2>/dev/null || true
+open "$CONTROL_URL" >/dev/null 2>&1 || true
 
 echo ""
 echo "================================================"
 echo "  已成功准备好！不要关闭这个窗口"
 echo "================================================"
 echo ""
-if [[ -s "$QR_FILE" ]]; then
-  echo "电脑上已经自动弹出一张二维码图片。"
-  echo ""
-  echo "最简单的操作："
-  echo "1. 打开手机自带的“相机”。"
-  echo "2. 把镜头对准电脑上的二维码。"
-  echo "3. 手机屏幕上会出现一个网址，点它。"
-  echo "4. 页面打开后点击“开始体态检测”，相机权限选“允许”。"
-  echo "5. 点击“校准竖直”，如果手机询问“运动与方向/动作与方向”，选“允许”。"
-  echo ""
-  echo "如果二维码没有弹出来，请手动打开下面地址："
-  echo "$PHONE_URL"
-else
-echo "手机操作："
-echo "1. 确保手机可以上网（Wi-Fi 或流量都可以）。"
-echo "2. 打开手机上的 Safari 或 Chrome 浏览器。"
-echo "3. 点击地址栏，长按并粘贴；也可以手动输入下面地址："
+echo "电脑浏览器已经自动打开“电脑控制台”，页面上会显示配对二维码。"
 echo ""
-echo "   $PHONE_URL"
+echo "最简单的操作："
+echo "1. 打开手机自带的“相机”或微信“扫一扫”。"
+echo "2. 扫描电脑控制台上的二维码。"
+echo "3. 手机打开采集页后保持页面开启。"
+echo "4. 回到电脑控制台，即可看到手机角度、入框、关键点和稳定数值。"
+echo "5. 在电脑上点击“开启手机相机”“校准手机竖直”“立即拍摄并分析”。"
 echo ""
-echo "4. 打开后点击“开始体态检测”，相机权限选择“允许”。"
-echo "5. 点击“校准竖直”，设备姿态权限也选择“允许”。"
+echo "如果电脑浏览器没有自动打开，请手动打开："
+echo "$CONTROL_URL"
 echo ""
-fi
 echo "重要：测试期间不要关闭这个窗口。关闭窗口后，手机地址会失效。"
 echo "免费测试地址大约 60 分钟内有效；如果过期，关闭窗口后重新双击本文件即可。"
 echo "测试结束后，直接关闭这个窗口即可。"

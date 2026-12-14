@@ -1,17 +1,20 @@
 ## Handoff Checkpoint
 
-**更新时间**: 2026-12-14 19:30
+**更新时间**: 2026-12-14 21:15
 **当前目标**: 交付 AI 智能体态识别系统全栈原型
 **当前阶段**: 可运行原型已交付；真实移动端模型与真机验证待接入
 **完成度**: 原型主线约 90%
 
 ### 已完成
 - 后端质量门禁、五项几何指标、评分、训练规则、PNG 叠加、JSON/multipart API 完成 -> `backend/app/`
-- 26 项后端测试通过；`pip check` 与 `pip-audit --local` 通过
+- 30 项后端测试通过；`pip check` 与 `pip-audit --local` 通过
 - 四页 Web 应用完成：首页、拍摄质控、报告、跟练 -> `index.html`, `web/`
 - 浏览器端接入 MediaPipe 33 点、前/后镜头切换、重力/加速度计校准、3 秒倒计时、相册分析和演示路径
 - MediaPipe 浏览器运行时、WASM 和 Lite 模型已本地化到 `web/vendor/`，手机无需访问 Google CDN
 - 手机拍摄页新增同屏检测总览：手机角度、入框、关键点、稳定时长和五项实时指标
+- 新增电脑控制台：手机扫码配对后实时回传角度、入框、关键点、稳定和五项指标；电脑可远程开关相机、切换镜头、校准、演示校验和拍摄
+- 控制会话使用内存 TTL 存储，不持久化影像或遥测；电脑轮询状态、手机每 700ms 回传并确认命令
+- `Start_Phone_Test.command` 改为生成 HTTPS 通道后自动打开电脑控制台并显示配对二维码
 - 示例报告、雷达图、骨骼叠加、关注标签和跟练计时已通过浏览器验证
 - 桌面 1440px 与移动 390px 截图与布局检查完成 -> `docs/screenshots/`
 - Web 纯函数 7 项测试通过 -> `web/test/core.test.mjs`
@@ -35,7 +38,7 @@
 - **首读文件**: `Plan/1_AI_posture_system_plan.md`
 - **启动命令**: `cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000`
 - **验证命令**: `./install.sh`；或分别运行 `cd backend && .venv/bin/python -m pytest tests -q`、`cd web && npm test`、`cd uniapp && npm run test:syntax`
-- **验证路径**: 后端 pytest → HTTP TestClient → Web Node 测试 → Vue SFC 校验 → 浏览器桌面/移动 DOM 与截图
+- **验证路径**: 后端 pytest（30）→ HTTP TestClient → Web Node 测试（7）→ Vue SFC 校验 → 浏览器桌面/移动 DOM、控制台遥测与远程命令确认
 
 ### GitHub 同步规则
 - 远端：`origin` → `https://github.com/zlsgenius-eng/NM999.git`

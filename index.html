@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f4f0e8">
   <meta name="description" content="Align 体态评估原型：手机拍摄、关键点质控、角度估算、评估报告与一般性跟练建议。">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%230e322b'/%3E%3Ccircle cx='32' cy='15' r='7' fill='%238fdfbd'/%3E%3Cpath d='M32 25v18m0-10-12 7m12-7 12 7M32 43l-8 12m8-12 8 12' stroke='%238fdfbd' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./web/styles.css?v=20261214b">
+  <link rel="stylesheet" href="./web/styles.css?v=20261214c">
   <title>Align 体态评估</title>
 </head>
 <body>
@@ -29,6 +29,7 @@
       <button class="nav-item" type="button" data-route="capture">检测</button>
       <button class="nav-item" type="button" data-route="report">报告</button>
       <button class="nav-item" type="button" data-route="training">跟练</button>
+      <button class="nav-item" type="button" data-route="control">电脑控制</button>
     </nav>
 
     <div id="apiStatus" class="api-status" role="status">
@@ -125,6 +126,10 @@
           <p>手机竖直固定，全身进入画面。耳、肩、髋、膝、踝无遮挡。</p>
         </div>
         <button id="captureHelpButton" class="text-button" type="button">拍摄说明</button>
+      </div>
+      <div id="controlPairBadge" class="control-pair-badge" hidden>
+        <span class="status-dot"></span>
+        <span>电脑控制台已连接 · 手机数值正在实时回传</span>
       </div>
 
       <div class="capture-layout">
@@ -389,6 +394,105 @@
         </aside>
       </div>
     </section>
+
+    <section class="view" data-view="control" aria-labelledby="controlTitle">
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">DESKTOP REMOTE CONSOLE</p>
+          <h1 id="controlTitle">电脑控制台</h1>
+          <p>手机扫码连接后，电脑实时查看手机角度、入框、关键点、稳定时间和五项指标，并可远程控制拍摄。</p>
+        </div>
+        <span id="controlConnectionBadge" class="soft-badge">等待手机连接</span>
+      </div>
+
+      <div class="control-setup-grid">
+        <section class="control-pair-card">
+          <div class="panel-title">
+            <div><span>手机配对</span><small>用手机相机或微信扫描二维码</small></div>
+            <span id="controlSessionCode" class="control-code">------</span>
+          </div>
+          <div class="control-pair-body">
+            <div class="control-qr-box">
+              <img id="controlQrImage" alt="手机与电脑控制台配对二维码">
+              <span id="controlQrFallback">正在生成二维码…</span>
+            </div>
+            <div class="control-pair-info">
+              <label for="controlBaseUrl">手机可访问的网址</label>
+              <input id="controlBaseUrl" type="url" spellcheck="false" placeholder="https://你的公网地址">
+              <div class="control-pair-actions">
+                <button id="refreshControlPair" class="btn btn-primary" type="button">更新二维码</button>
+                <button id="copyControlLink" class="btn btn-ghost" type="button">复制手机链接</button>
+              </div>
+              <small id="controlLinkHint">如果电脑打开的是 localhost 地址，请把这里改成手机能访问的 HTTPS 地址。</small>
+            </div>
+          </div>
+        </section>
+
+        <section class="control-command-card">
+          <div class="panel-title">
+            <div><span>远程控制</span><small>命令会发送到已配对的手机</small></div>
+            <span id="controlLastCommand" class="control-last-command">暂无操作</span>
+          </div>
+          <div class="control-command-grid">
+            <button class="btn btn-primary" type="button" data-control-action="start_camera">开启手机相机</button>
+            <button class="btn btn-ghost" type="button" data-control-action="switch_camera">切换前后镜头</button>
+            <button class="btn btn-ghost" type="button" data-control-action="calibrate">校准手机竖直</button>
+            <button class="btn btn-ghost" type="button" data-control-action="manual_calibration">演示校验继续</button>
+            <button class="btn btn-ghost" type="button" data-control-action="stop_camera">关闭手机相机</button>
+            <button class="btn btn-primary control-capture-button" type="button" data-control-action="capture">立即拍摄并分析</button>
+          </div>
+          <p id="controlCommandHint" class="control-command-hint">先等待手机连接；连接后点击“开启手机相机”。</p>
+        </section>
+      </div>
+
+      <section id="controlDashboard" class="control-dashboard">
+        <div class="control-quality-grid">
+          <article id="controlSensorTile" class="control-tile" data-state="idle">
+            <span>手机姿态</span>
+            <strong id="controlSensorValue">待连接</strong>
+            <small id="controlSensorDetail">俯仰 — · 横滚 —</small>
+          </article>
+          <article id="controlBodyTile" class="control-tile" data-state="idle">
+            <span>全身入框</span>
+            <strong id="controlBodyValue">等待手机</strong>
+            <small id="controlBodyDetail">需要看到头顶到脚踝</small>
+          </article>
+          <article id="controlPointsTile" class="control-tile" data-state="idle">
+            <span>有效关键点</span>
+            <strong id="controlPointsValue">0 / 10</strong>
+            <small id="controlPointsDetail">等待 MediaPipe 识别</small>
+          </article>
+          <article id="controlStableTile" class="control-tile" data-state="idle">
+            <span>站立稳定</span>
+            <strong id="controlStableValue">0.0 / 1.5s</strong>
+            <small id="controlStableDetail">保持自然站立</small>
+          </article>
+        </div>
+
+        <div class="control-metric-panel">
+          <div class="panel-title">
+            <div><span>五项实时指标</span><small>来自已配对手机的实时关键点</small></div>
+            <span id="controlCameraState" class="soft-badge">相机未开启</span>
+          </div>
+          <div class="control-live-metrics">
+            <div><span>头颈侧倾</span><strong id="controlLiveHead">—</strong></div>
+            <div><span>高低肩</span><strong id="controlLiveShoulder">—</strong></div>
+            <div><span>躯干侧倾</span><strong id="controlLiveTrunk">—</strong></div>
+            <div><span>骨盆侧倾</span><strong id="controlLivePelvis">—</strong></div>
+            <div><span>膝线偏移</span><strong id="controlLiveKnee">—</strong></div>
+          </div>
+        </div>
+
+        <div class="control-log-panel">
+          <div class="panel-title">
+            <div><span>控制记录</span><small>最近发送的指令与手机回传状态</small></div>
+          </div>
+          <div id="controlCommandLog" class="control-command-log">
+            <span>等待手机连接…</span>
+          </div>
+        </div>
+      </section>
+    </section>
   </main>
 
   <footer class="footer">
@@ -410,6 +514,6 @@
     <p class="fine-print">若使用相册照片，请选择机位稳定、无遮挡、未经裁切的正面全身照片。照片仅用于本次分析，不在服务端持久化。</p>
   </dialog>
 
-  <script type="module" src="./web/app.js?v=20261214c"></script>
+  <script type="module" src="./web/app.js?v=20261214d"></script>
 </body>
 </html>

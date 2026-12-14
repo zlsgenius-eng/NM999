@@ -62,3 +62,36 @@ class AnalysisPayload(StrictModel):
 
 class AnalysisRequest(AnalysisPayload):
     image_base64: str = Field(min_length=4, max_length=14_000_000)
+
+
+class ControlTelemetry(StrictModel):
+    phone_connected: bool = True
+    camera_running: bool = False
+    facing_mode: Literal["user", "environment"] = "user"
+    sensor_available: bool = False
+    sensor_calibrated: bool = False
+    manual_override: bool = False
+    pitch_deg: float | None = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
+    roll_deg: float | None = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
+    vertical: bool = False
+    body_height_ratio: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+    body_ready: bool = False
+    valid_points: int = Field(default=0, ge=0, le=17)
+    total_points: int = Field(default=10, ge=1, le=17)
+    stable_ms: int = Field(default=0, ge=0, le=10_000)
+    stable: bool = False
+    countdown: int | None = Field(default=None, ge=0, le=5)
+    live_metrics: dict[str, float | None] = Field(default_factory=dict)
+    message: str = Field(default="", max_length=160)
+    ack_command_ids: list[str] = Field(default_factory=list, max_length=20)
+
+
+class ControlCommandRequest(StrictModel):
+    action: Literal[
+        "start_camera",
+        "stop_camera",
+        "switch_camera",
+        "calibrate",
+        "manual_calibration",
+        "capture",
+    ]

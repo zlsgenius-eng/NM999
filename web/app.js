@@ -78,6 +78,37 @@ const elements = {
   liveTrunk: $("liveTrunk"),
   livePelvis: $("livePelvis"),
   liveKnee: $("liveKnee"),
+  controlPairBadge: $("controlPairBadge"),
+  controlConnectionBadge: $("controlConnectionBadge"),
+  controlSessionCode: $("controlSessionCode"),
+  controlQrImage: $("controlQrImage"),
+  controlQrFallback: $("controlQrFallback"),
+  controlBaseUrl: $("controlBaseUrl"),
+  refreshControlPair: $("refreshControlPair"),
+  copyControlLink: $("copyControlLink"),
+  controlLinkHint: $("controlLinkHint"),
+  controlLastCommand: $("controlLastCommand"),
+  controlCommandHint: $("controlCommandHint"),
+  controlDashboard: $("controlDashboard"),
+  controlSensorTile: $("controlSensorTile"),
+  controlSensorValue: $("controlSensorValue"),
+  controlSensorDetail: $("controlSensorDetail"),
+  controlBodyTile: $("controlBodyTile"),
+  controlBodyValue: $("controlBodyValue"),
+  controlBodyDetail: $("controlBodyDetail"),
+  controlPointsTile: $("controlPointsTile"),
+  controlPointsValue: $("controlPointsValue"),
+  controlPointsDetail: $("controlPointsDetail"),
+  controlStableTile: $("controlStableTile"),
+  controlStableValue: $("controlStableValue"),
+  controlStableDetail: $("controlStableDetail"),
+  controlCameraState: $("controlCameraState"),
+  controlLiveHead: $("controlLiveHead"),
+  controlLiveShoulder: $("controlLiveShoulder"),
+  controlLiveTrunk: $("controlLiveTrunk"),
+  controlLivePelvis: $("controlLivePelvis"),
+  controlLiveKnee: $("controlLiveKnee"),
+  controlCommandLog: $("controlCommandLog"),
   analysisOverlay: $("analysisOverlay"),
   reportSubtitle: $("reportSubtitle"),
   reportBadges: $("reportBadges"),
@@ -166,6 +197,20 @@ const state = {
     running: false,
     timer: null,
     completed: new Set(),
+  },
+  control: {
+    phoneSessionId: null,
+    phoneLoopTimer: null,
+    phoneSending: false,
+    phoneAckCommandIds: [],
+    phoneMessage: "",
+    controllerSessionId: null,
+    controllerPollTimer: null,
+    controllerPolling: false,
+    controllerWasOnline: false,
+    baseUrl: "",
+    link: "",
+    logs: [],
   },
 };
 
@@ -306,6 +351,7 @@ function renderMobileHud(landmarks = state.latestLandmarks) {
 }
 
 function showCaptureToast(message, isError = false) {
+  if (state.control.phoneSessionId) state.control.phoneMessage = message;
   elements.captureToast.textContent = message;
   elements.captureToast.classList.toggle("error", isError);
   elements.captureToast.hidden = false;
@@ -330,12 +376,16 @@ function stopSpeech() {
 }
 
 function navigate(route, options = {}) {
-  const validRoute = ["home", "capture", "report", "training"].includes(route) ? route : "home";
+  const validRoute = ["home", "capture", "report", "training", "control"].includes(route) ? route : "home";
+  const previousRoute = state.view;
   if (state.view === "capture" && validRoute !== "capture") {
     stopCamera();
   }
   if (state.view === "training" && validRoute !== "training") {
     pauseTrainingTimer();
+  }
+  if (previousRoute === "control" && validRoute !== "control") {
+    stopControlConsole();
   }
   state.view = validRoute;
   document.body.dataset.view = validRoute;
@@ -349,9 +399,12 @@ function navigate(route, options = {}) {
   });
   if (validRoute === "report") renderReportState();
   if (validRoute === "training") renderTrainingState();
+  if (validRoute === "control" && previousRoute !== "control") {
+    startControlConsole();
+  }
   if (!options.preserveScroll) window.scrollTo({ top: 0, behavior: options.instant ? "auto" : "smooth" });
   if (options.hash !== false) {
-    history.replaceState(null, "", `#${validRoute}`);
+    history.replaceState(null, "", `${location.search}#${validRoute}`);
   }
 }
 
@@ -1531,12 +1584,439 @@ function selectExercise(index) {
   renderExercise();
 }
 
+const CONTROL_ACTION_LABELS = {
+  start_camera: "开启手机相机",
+  stop_camera: "关闭手机相机",
+  switch_camera: "切换前后镜头",
+  calibrate: "校准手机竖直",
+  manual_calibration: "演示校验继续",
+  capture: "立即拍摄并分析",
+};
+
+function cleanControlBaseUrl(value) {
+  let normalized = String(value || "").trim();
+  if (!normalized) return "";
+  if (!/^https?:\/\//i.test(normalized)) normalized = `https://${normalized}`;
+  return normalized.replace(/\/+$/, "");
+}
+
+function defaultControlBaseUrl() {
+  if (typeof window.CONTROL_PUBLIC_BASE === "string") {
+    return cleanControlBaseUrl(window.CONTROL_PUBLIC_BASE);
+  }
+  const localHost = ["localhost", "127.0.0.1", "::1"].includes(location.hostname);
+  if (["http:", "https:"].includes(location.protocol) && !localHost) return location.origin;
+  return cleanControlBaseUrl(localStorage.getItem("align.control.baseUrl") || "");
+}
+
+function setControlButtonsEnabled(enabled) {
+  document.querySelectorAll("[data-control-action]").forEach((button) => {
+    button.disabled = !enabled;
+  });
+}
+
+function renderControlLog() {
+  if (!state.control.logs.length) {
+    elements.controlCommandLog.innerHTML = "<span>等待手机连接…</span>";
+    return;
+  }
+  elements.controlCommandLog.innerHTML = state.control.logs.map((entry) => `
+    <div class="control-log-entry ${escapeHtml(entry.type)}">
+      <span>${escapeHtml(entry.message)}</span>
+      <span>${escapeHtml(entry.time)}</span>
+    </div>
+  `).join("");
+}
+
+function appendControlLog(message, type = "") {
+  const time = new Intl.DateTimeFormat("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).format(new Date());
+  if (state.control.logs[0]?.message === message) return;
+  state.control.logs.unshift({ message, type, time });
+  state.control.logs = state.control.logs.slice(0, 8);
+  renderControlLog();
+}
+
+function renderControlPairing() {
+  const sessionId = state.control.controllerSessionId;
+  elements.controlSessionCode.textContent = sessionId || "------";
+  const baseUrl = cleanControlBaseUrl(elements.controlBaseUrl.value);
+  state.control.baseUrl = baseUrl;
+  if (baseUrl) localStorage.setItem("align.control.baseUrl", baseUrl);
+  const link = sessionId && baseUrl ? `${baseUrl}/?control=${sessionId}#capture` : "";
+  state.control.link = link;
+  elements.copyControlLink.disabled = !link;
+  elements.controlQrImage.classList.remove("ready");
+  elements.controlQrFallback.hidden = false;
+  if (!link) {
+    elements.controlQrImage.removeAttribute("src");
+    elements.controlQrFallback.textContent = baseUrl
+      ? "正在创建配对编号…"
+      : "电脑当前使用 localhost。请先填写手机可访问的 HTTPS 公网地址，再生成二维码。";
+    return;
+  }
+  elements.controlQrFallback.textContent = "正在生成二维码…";
+  elements.controlQrImage.src = `https://api.qrserver.com/v1/create-qr-code/?size=360x360&margin=16&data=${encodeURIComponent(link)}&t=${Date.now()}`;
+  elements.controlLinkHint.textContent = "手机扫码后保持采集页打开；电脑可实时看到手机数值并远程控制。";
+}
+
+async function copyTextToClipboard(text) {
+  if (!text) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    const copied = document.execCommand("copy");
+    textarea.remove();
+    return copied;
+  }
+}
+
+async function ensureControllerSession() {
+  if (state.control.controllerSessionId) {
+    renderControlPairing();
+    startControlPolling();
+    return;
+  }
+  elements.controlSessionCode.textContent = "创建中";
+  elements.controlQrFallback.textContent = "正在创建配对编号…";
+  try {
+    const created = await apiRequest("/api/v1/control/sessions", { method: "POST" }, 8000);
+    state.control.controllerSessionId = created.session_id;
+    if (!elements.controlBaseUrl.value.trim()) {
+      elements.controlBaseUrl.value = defaultControlBaseUrl();
+    }
+    renderControlPairing();
+    appendControlLog(`控制台已创建，配对编号 ${created.session_id}`);
+    startControlPolling();
+  } catch (error) {
+    elements.controlQrFallback.textContent = "控制服务未连接，请确认后端已启动。";
+    appendControlLog(`控制台初始化失败：${error.message}`, "error");
+  }
+}
+
+function stopControlConsole() {
+  if (state.control.controllerPollTimer) {
+    window.clearInterval(state.control.controllerPollTimer);
+  }
+  state.control.controllerPollTimer = null;
+  state.control.controllerPolling = false;
+}
+
+function startControlPolling() {
+  stopControlConsole();
+  pollControlConsole();
+  state.control.controllerPollTimer = window.setInterval(pollControlConsole, 650);
+}
+
+async function pollControlConsole() {
+  if (
+    state.control.controllerPolling
+    || !state.control.controllerSessionId
+    || state.view !== "control"
+  ) return;
+  state.control.controllerPolling = true;
+  try {
+    const session = await apiRequest(
+      `/api/v1/control/sessions/${state.control.controllerSessionId}`,
+      {},
+      6000,
+    );
+    renderControlConsole(session);
+  } catch (error) {
+    if (error.status === 404) {
+      stopControlConsole();
+      state.control.controllerSessionId = null;
+      appendControlLog("配对已过期，正在重新创建…", "error");
+      ensureControllerSession();
+    }
+  } finally {
+    state.control.controllerPolling = false;
+  }
+}
+
+function setControlTile(tile, valueElement, detailElement, stateName, value, detail) {
+  tile.dataset.state = stateName;
+  valueElement.textContent = value;
+  detailElement.textContent = detail;
+}
+
+function renderControlConsole(session) {
+  const online = Boolean(session.phone_online);
+  const telemetry = session.telemetry || {};
+  elements.controlConnectionBadge.textContent = online ? "手机已连接" : "等待手机连接";
+  elements.controlConnectionBadge.classList.toggle("good", online);
+  setControlButtonsEnabled(online);
+
+  if (online && !state.control.controllerWasOnline) {
+    appendControlLog("手机已连接，手机数值开始实时回传", "success");
+  } else if (!online && state.control.controllerWasOnline) {
+    appendControlLog("手机已断开连接", "error");
+  }
+  state.control.controllerWasOnline = online;
+
+  if (!online) {
+    setControlTile(elements.controlSensorTile, elements.controlSensorValue, elements.controlSensorDetail, "idle", "待连接", "俯仰 — · 横滚 —");
+    setControlTile(elements.controlBodyTile, elements.controlBodyValue, elements.controlBodyDetail, "idle", "等待手机", "需要看到头顶到脚踝");
+    setControlTile(elements.controlPointsTile, elements.controlPointsValue, elements.controlPointsDetail, "idle", "0 / 10", "等待 MediaPipe 识别");
+    setControlTile(elements.controlStableTile, elements.controlStableValue, elements.controlStableDetail, "idle", "0.0 / 1.5s", "保持自然站立");
+    elements.controlCameraState.textContent = "相机未开启";
+    elements.controlCameraState.classList.remove("good");
+    elements.controlCommandHint.textContent = "等待手机扫描二维码并保持采集页打开。";
+    ["controlLiveHead", "controlLiveShoulder", "controlLiveTrunk", "controlLivePelvis", "controlLiveKnee"]
+      .forEach((key) => setLiveMetric(elements[key], null, 0));
+    return;
+  }
+
+  if (telemetry.manual_override) {
+    setControlTile(elements.controlSensorTile, elements.controlSensorValue, elements.controlSensorDetail, "pass", "演示校验", "未验证手机真实倾角");
+  } else if (telemetry.sensor_calibrated && Number.isFinite(telemetry.pitch_deg) && Number.isFinite(telemetry.roll_deg)) {
+    setControlTile(
+      elements.controlSensorTile,
+      elements.controlSensorValue,
+      elements.controlSensorDetail,
+      telemetry.vertical ? "pass" : "fail",
+      telemetry.vertical ? "已通过" : "请调平",
+      `俯仰 ${Number(telemetry.pitch_deg).toFixed(1)}° · 横滚 ${Number(telemetry.roll_deg).toFixed(1)}°`,
+    );
+  } else {
+    setControlTile(elements.controlSensorTile, elements.controlSensorValue, elements.controlSensorDetail, "idle", "待校准", "请点击“校准手机竖直”");
+  }
+
+  const heightPercent = Number.isFinite(telemetry.body_height_ratio)
+    ? Math.round(telemetry.body_height_ratio * 100)
+    : 0;
+  if (telemetry.body_ready) {
+    setControlTile(elements.controlBodyTile, elements.controlBodyValue, elements.controlBodyDetail, "pass", "已入框", `全身高度 ${heightPercent}%`);
+  } else {
+    setControlTile(
+      elements.controlBodyTile,
+      elements.controlBodyValue,
+      elements.controlBodyDetail,
+      telemetry.camera_running ? "fail" : "idle",
+      telemetry.camera_running ? "未达标" : "等待相机",
+      telemetry.camera_running ? (heightPercent ? `当前 ${heightPercent}% · 需 ≥60%` : "正在寻找人体关键点") : "请先开启手机相机",
+    );
+  }
+
+  const validPoints = Number(telemetry.valid_points) || 0;
+  const totalPoints = Number(telemetry.total_points) || 10;
+  setControlTile(
+    elements.controlPointsTile,
+    elements.controlPointsValue,
+    elements.controlPointsDetail,
+    online && validPoints === totalPoints ? "pass" : telemetry.camera_running ? "fail" : "idle",
+    `${validPoints} / ${totalPoints}`,
+    validPoints === totalPoints ? "必需关键点完整" : telemetry.camera_running ? "部分关键点被遮挡或未入镜" : "打开相机后开始识别",
+  );
+
+  const stableMs = Number(telemetry.stable_ms) || 0;
+  if (telemetry.stable) {
+    setControlTile(elements.controlStableTile, elements.controlStableValue, elements.controlStableDetail, "pass", `${(stableMs / 1000).toFixed(1)}s`, "稳定时间已满足");
+  } else {
+    setControlTile(
+      elements.controlStableTile,
+      elements.controlStableValue,
+      elements.controlStableDetail,
+      "idle",
+      `${(stableMs / 1000).toFixed(1)} / 1.5s`,
+      telemetry.camera_running ? "保持自然站立" : "打开相机后开始检测",
+    );
+  }
+
+  if (telemetry.camera_running) {
+    const lens = telemetry.facing_mode === "environment" ? "后镜头" : "前镜头";
+    elements.controlCameraState.textContent = `${lens}运行中`;
+    elements.controlCameraState.classList.add("good");
+  } else {
+    elements.controlCameraState.textContent = "相机未开启";
+    elements.controlCameraState.classList.remove("good");
+  }
+
+  const liveMetrics = telemetry.live_metrics || {};
+  setLiveMetric(elements.controlLiveHead, liveMetrics.head, 3);
+  setLiveMetric(elements.controlLiveShoulder, liveMetrics.shoulder, 3);
+  setLiveMetric(elements.controlLiveTrunk, liveMetrics.trunk, 3);
+  setLiveMetric(elements.controlLivePelvis, liveMetrics.pelvis, 3);
+  setLiveMetric(elements.controlLiveKnee, liveMetrics.knee, 5);
+
+  if (!telemetry.camera_running) {
+    elements.controlCommandHint.textContent = "手机已连接，但相机未开启。点击“开启手机相机”，如手机提示权限请点允许。";
+  } else if (telemetry.countdown != null) {
+    elements.controlCommandHint.textContent = `手机正在倒计时：${telemetry.countdown}，请保持站立不动。`;
+  } else if (telemetry.vertical && telemetry.body_ready && telemetry.stable) {
+    elements.controlCommandHint.textContent = "所有条件已满足，可以点击“立即拍摄并分析”，或等待手机自动拍照。";
+  } else if (!telemetry.vertical) {
+    elements.controlCommandHint.textContent = "手机姿态尚未通过：请手机固定竖直后点击“校准手机竖直”，或使用演示校验继续。";
+  } else {
+    elements.controlCommandHint.textContent = "手机已连接：请调整全身入框并保持自然站立。";
+  }
+}
+
+async function startControlConsole() {
+  setControlButtonsEnabled(false);
+  renderControlLog();
+  if (!elements.controlBaseUrl.value.trim()) {
+    elements.controlBaseUrl.value = defaultControlBaseUrl();
+  }
+  await ensureControllerSession();
+}
+
+async function sendControlCommand(action) {
+  if (!state.control.controllerSessionId || !state.control.controllerWasOnline) {
+    appendControlLog("手机尚未连接，不能发送控制命令", "error");
+    return;
+  }
+  const label = CONTROL_ACTION_LABELS[action] || action;
+  try {
+    await apiRequest(
+      `/api/v1/control/sessions/${state.control.controllerSessionId}/commands`,
+      { method: "POST", body: JSON.stringify({ action }) },
+      8000,
+    );
+    elements.controlLastCommand.textContent = label;
+    appendControlLog(`已发送：${label}`, "success");
+  } catch (error) {
+    appendControlLog(`发送失败：${error.message}`, "error");
+  }
+}
+
+function collectPhoneTelemetry(ackCommandIds = []) {
+  const values = sensorValues();
+  const pose = state.latestPose;
+  const validPoints = pose ? Math.max(0, REQUIRED_POINTS.length - pose.missing.length) : 0;
+  const live = state.latestLandmarks ? calculateLivePostureMetrics(state.latestLandmarks) : {};
+  const countdownNumber = Number.parseInt(elements.countdownNumber.textContent, 10);
+  return {
+    phone_connected: true,
+    camera_running: state.running,
+    facing_mode: state.facingMode,
+    sensor_available: Boolean(state.sensor.raw),
+    sensor_calibrated: state.sensor.calibrated,
+    manual_override: state.sensor.manualOverride,
+    pitch_deg: values ? Number(values.pitch.toFixed(2)) : null,
+    roll_deg: values ? Number(values.roll.toFixed(2)) : null,
+    vertical: verticalReady(),
+    body_height_ratio: pose ? Math.max(0, Math.min(1, pose.heightRatio)) : null,
+    body_ready: Boolean(pose?.ready),
+    valid_points: validPoints,
+    total_points: REQUIRED_POINTS.length,
+    stable_ms: Math.min(10_000, Math.round(state.stableMs)),
+    stable: state.stableMs >= STABLE_TARGET_MS,
+    countdown: state.countdownActive && Number.isFinite(countdownNumber) ? countdownNumber : null,
+    live_metrics: {
+      head: live.head ?? null,
+      shoulder: live.shoulder ?? null,
+      trunk: live.trunk ?? null,
+      pelvis: live.pelvis ?? null,
+      knee: live.knee ?? null,
+    },
+    message: (state.control.phoneMessage || "").slice(0, 160),
+    ack_command_ids: ackCommandIds,
+  };
+}
+
+async function performPhoneControlCommand(action) {
+  if (!action) return;
+  if (action !== "stop_camera" && state.view !== "capture") {
+    navigate("capture");
+  }
+  if (action === "start_camera") {
+    state.control.phoneMessage = "电脑请求开启相机";
+    if (!state.running) await startCamera();
+    return;
+  }
+  if (action === "stop_camera") {
+    stopCamera();
+    state.control.phoneMessage = "电脑已关闭相机";
+    return;
+  }
+  if (action === "switch_camera") {
+    if (!state.running) await startCamera();
+    if (state.running) await switchCamera();
+    return;
+  }
+  if (action === "calibrate") {
+    if (!state.running) await startCamera();
+    if (state.running) await calibrateVertical();
+    return;
+  }
+  if (action === "manual_calibration") {
+    if (!state.running) await startCamera();
+    useManualCalibration();
+    return;
+  }
+  if (action === "capture") {
+    if (!state.running || !state.latestPose?.ready) {
+      showCaptureToast("电脑请求拍摄，但手机关键点尚未完整，请调整站位。", true);
+      return;
+    }
+    await captureVideoFrame();
+  }
+}
+
+async function phoneControlTick() {
+  if (state.control.phoneSending || !state.control.phoneSessionId) return;
+  state.control.phoneSending = true;
+  const ackIds = [...state.control.phoneAckCommandIds];
+  state.control.phoneAckCommandIds = [];
+  try {
+    const response = await apiRequest(
+      `/api/v1/control/sessions/${state.control.phoneSessionId}/telemetry`,
+      {
+        method: "POST",
+        body: JSON.stringify(collectPhoneTelemetry(ackIds)),
+      },
+      6000,
+    );
+    for (const command of response.commands || []) {
+      try {
+        await performPhoneControlCommand(command.action);
+      } finally {
+        state.control.phoneAckCommandIds.push(command.id);
+      }
+    }
+  } catch {
+    state.control.phoneAckCommandIds = [...ackIds, ...state.control.phoneAckCommandIds];
+  } finally {
+    state.control.phoneSending = false;
+  }
+}
+
+function startPhoneControlLoop() {
+  if (!state.control.phoneSessionId) return;
+  if (state.control.phoneLoopTimer) window.clearInterval(state.control.phoneLoopTimer);
+  elements.controlPairBadge.hidden = false;
+  phoneControlTick();
+  state.control.phoneLoopTimer = window.setInterval(phoneControlTick, 700);
+}
+
+function stopPhoneControlLoop() {
+  if (state.control.phoneLoopTimer) window.clearInterval(state.control.phoneLoopTimer);
+  state.control.phoneLoopTimer = null;
+}
+
 function bindEvents() {
   document.addEventListener("click", (event) => {
     const routeTarget = event.target.closest("[data-route]");
     if (routeTarget) {
       event.preventDefault();
       navigate(routeTarget.dataset.route);
+      return;
+    }
+    const controlButton = event.target.closest("[data-control-action]");
+    if (controlButton) {
+      sendControlCommand(controlButton.dataset.controlAction);
     }
   });
   elements.dismissAlert.addEventListener("click", hideAlert);
@@ -1567,6 +2047,24 @@ function bindEvents() {
     const target = event.target.closest("[data-exercise-index]");
     if (target) selectExercise(target.dataset.exerciseIndex);
   });
+  elements.controlQrImage.addEventListener("load", () => {
+    elements.controlQrImage.classList.add("ready");
+    elements.controlQrFallback.hidden = true;
+  });
+  elements.controlQrImage.addEventListener("error", () => {
+    elements.controlQrImage.classList.remove("ready");
+    elements.controlQrFallback.hidden = false;
+    elements.controlQrFallback.textContent = "二维码生成失败，请复制右侧手机链接。";
+  });
+  elements.refreshControlPair.addEventListener("click", renderControlPairing);
+  elements.controlBaseUrl.addEventListener("change", renderControlPairing);
+  elements.copyControlLink.addEventListener("click", async () => {
+    if (!state.control.link) return;
+    const copied = await copyTextToClipboard(state.control.link);
+    elements.controlLinkHint.textContent = copied
+      ? "手机链接已复制，可以发送到手机浏览器打开。"
+      : `复制失败，请手动复制：${state.control.link}`;
+  });
   window.addEventListener("hashchange", () => {
     const route = location.hash.slice(1);
     navigate(route || "home", { hash: false });
@@ -1574,13 +2072,21 @@ function bindEvents() {
   window.addEventListener("pagehide", () => {
     stopCamera();
     pauseTrainingTimer();
+    stopControlConsole();
+    stopPhoneControlLoop();
   });
 }
 
 function init() {
+  const params = new URLSearchParams(location.search);
+  const pairedSession = (params.get("control") || "").toUpperCase();
+  if (/^[A-Z0-9]{6}$/.test(pairedSession)) {
+    state.control.phoneSessionId = pairedSession;
+  }
   bindEvents();
   renderHistory();
-  navigate(location.hash.slice(1) || "home", { hash: false, instant: true });
+  navigate(location.hash.slice(1) || (params.has("pc") ? "control" : "home"), { hash: false, instant: true });
+  if (state.control.phoneSessionId) startPhoneControlLoop();
   checkApiHealth();
   prepareModel();
 }
