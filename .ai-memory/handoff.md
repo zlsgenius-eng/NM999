@@ -1,6 +1,6 @@
 ## Handoff Checkpoint
 
-**更新时间**: 2026-12-14 19:08
+**更新时间**: 2026-12-14 19:30
 **当前目标**: 交付 AI 智能体态识别系统全栈原型
 **当前阶段**: 可运行原型已交付；真实移动端模型与真机验证待接入
 **完成度**: 原型主线约 90%
@@ -36,6 +36,13 @@
 - **启动命令**: `cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000`
 - **验证命令**: `./install.sh`；或分别运行 `cd backend && .venv/bin/python -m pytest tests -q`、`cd web && npm test`、`cd uniapp && npm run test:syntax`
 - **验证路径**: 后端 pytest → HTTP TestClient → Web Node 测试 → Vue SFC 校验 → 浏览器桌面/移动 DOM 与截图
+
+### GitHub 同步规则
+- 远端：`origin` → `https://github.com/zlsgenius-eng/NM999.git`
+- 分支：`main`
+- 用户要求：每次项目修改完成验证后都必须提交并推送到 GitHub，不要只保留在本机。
+- 标准收尾：更新本交接文件 → 运行相关测试 → `git add` → `git commit` → `git push origin main`。
+- 当前工作区已配置为同一仓库，可直接提交和推送。
 
 ### 阻塞项
 - 无代码级外部阻塞；移动端真实姿态模型、审核后的参考范围和真机验证必须由设备与专业人员完成。

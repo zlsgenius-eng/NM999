@@ -22,3 +22,5 @@
 
 9. 修改 Uni-app 后，检查 JS、JSON 与 Vue SFC 模板/脚本。
 10. 重要变更完成后更新 `.ai-memory/handoff.md`。
+11. 每次代码或文档修改都必须同步到 GitHub：运行相关测试，将预期修改提交到 `main`，并执行 `git push origin main`。
+12. 远端仓库为 `https://github.com/zlsgenius-eng/NM999.git`。除非用户当次明确要求不要推送，否则不要把修改只留在本机。
