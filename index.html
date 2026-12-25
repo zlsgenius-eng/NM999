@@ -6,7 +6,10 @@
   <meta name="theme-color" content="#f4f0e8">
   <meta name="description" content="Align 体态评估原型：手机拍摄、关键点质控、角度估算、评估报告与一般性跟练建议。">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%230e322b'/%3E%3Ccircle cx='32' cy='15' r='7' fill='%238fdfbd'/%3E%3Cpath d='M32 25v18m0-10-12 7m12-7 12 7M32 43l-8 12m8-12 8 12' stroke='%238fdfbd' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./web/styles.css?v=20261214c">
+  <script type="importmap">
+    { "imports": { "three": "./web/vendor/three/three.module.min.js" } }
+  </script>
+  <link rel="stylesheet" href="./web/styles.css?v=20261214d">
   <title>Align 体态评估</title>
 </head>
 <body>
@@ -29,6 +32,7 @@
       <button class="nav-item" type="button" data-route="capture">检测</button>
       <button class="nav-item" type="button" data-route="report">报告</button>
       <button class="nav-item" type="button" data-route="training">跟练</button>
+      <button class="nav-item" type="button" data-route="mirror">3D镜像</button>
       <button class="nav-item" type="button" data-route="control">电脑控制</button>
     </nav>
 
@@ -493,7 +497,82 @@
         </div>
       </section>
     </section>
-  </main>
+
+    <section class="view" data-view="mirror" aria-labelledby="mirrorTitle">
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">3D MOTION MIRROR</p>
+          <h1 id="mirrorTitle">3D 动作镜像</h1>
+          <p>摄像头捕捉你的动作，页面里的 3D 人物实时同步：跳舞、踏步、跳高、蹲下、踢腿都可以。也可以加载用 Blender 制作的 3D 人物。</p>
+        </div>
+        <span id="mirrorCameraBadge" class="soft-badge" data-state="idle">等待开始</span>
+      </div>
+
+      <div class="mirror-grid">
+        <section class="mirror-stage-card">
+          <div class="mirror-canvas-wrap">
+            <canvas id="mirrorCanvas"></canvas>
+            <span id="mirrorFps" class="mirror-fps">0 FPS</span>
+          </div>
+          <video id="mirrorVideo" class="mirror-video" playsinline muted></video>
+        </section>
+
+        <section class="mirror-control-card">
+          <div class="panel-title">
+            <div><span>控制台</span><small id="mirrorModelStatus">就绪</small></div>
+            <span id="mirrorModelStatusText" class="mirror-model-status">动作模型</span>
+          </div>
+          <div class="mirror-action-row">
+            <button id="mirrorStartButton" class="btn btn-primary" type="button">用摄像头开始</button>
+            <button id="mirrorDemoButton" class="btn btn-ghost" type="button">演示动作</button>
+            <button id="mirrorStopButton" class="btn btn-ghost" type="button">停止</button>
+          </div>
+          <div class="mirror-toggle-row">
+            <label class="mirror-toggle"><input id="mirrorDepthToggle" type="checkbox" checked> 前后深度</label>
+            <label class="mirror-toggle"><input id="mirrorMirrorToggle" type="checkbox" checked> 镜像（照镜子）</label>
+          </div>
+          <div class="mirror-model-row">
+            <label for="mirrorModelSelect">人物模型</label>
+            <select id="mirrorModelSelect">
+              <option value="puppet">简易人偶（打开即用）</option>
+              <option value="gltf">Blender 3D 人物</option>
+            </select>
+            <div class="mirror-model-actions">
+              <button id="mirrorLoadDefaultButton" class="btn btn-ghost" type="button">加载内置人物</button>
+              <button id="mirrorUploadButton" class="btn btn-ghost" type="button">上传 .glb 模型</button>
+              <button id="mirrorResetButton" class="btn btn-ghost" type="button">重置姿势</button>
+            </div>
+            <input id="mirrorModelFile" type="file" accept=".glb,.gltf" hidden>
+          </div>
+          <p id="mirrorPoseHint" class="mirror-hint">点击“用摄像头开始”捕捉你的动作，或先看“演示动作”。</p>
+        </section>
+      </div>
+
+      <section class="section-block">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">HOW IT WORKS</p>
+            <h2>三步上手</h2>
+          </div>
+          <p>无需任何专业设备，普通电脑摄像头即可。</p>
+        </div>
+        <div class="trust-strip">
+          <article><span>01</span><strong>打开摄像头</strong><p>点击“用摄像头开始”，允许浏览器使用摄像头。</p></article>
+          <article><span>02</span><strong>做动作</strong><p>跳舞、抬腿、跳高、蹲下，3D 人物实时跟着你动。</p></article>
+          <article><span>03</span><strong>换成自己的模型</strong><p>用 Blender 一键脚本生成 3D 人物，上传 .glb 即可换装。</p></article>
+        </div>
+      </section>
+
+      <section class="boundary-card">
+        <div class="boundary-icon" aria-hidden="true">i</div>
+        <div>
+          <h2>动作镜像说明</h2>
+          <p>动作捕捉基于手机影像估算，仅用于娱乐与运动参考，不作为医学诊断依据。Blender 模型制作与骨骼命名要求详见 <code>docs/3D动作镜像使用说明.md</code>。</p>
+        </div>
+      </section>
+    </section>
+
+    </main>
 
   <footer class="footer">
     <span>Align · 手机影像体态估算原型</span>

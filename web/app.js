@@ -13,6 +13,7 @@ import {
   movementDelta,
   normalizeAngleDelta,
 } from "./core.js";
+import { initMirror, setMirrorActive } from "./mirror.js";
 
 const VISION_URL = new URL("./vendor/mediapipe/vision_bundle.mjs", import.meta.url).href;
 const WASM_URL = new URL("./vendor/mediapipe/wasm", import.meta.url).href;
@@ -376,7 +377,7 @@ function stopSpeech() {
 }
 
 function navigate(route, options = {}) {
-  const validRoute = ["home", "capture", "report", "training", "control"].includes(route) ? route : "home";
+  const validRoute = ["home", "capture", "report", "training", "mirror", "control"].includes(route) ? route : "home";
   const previousRoute = state.view;
   if (state.view === "capture" && validRoute !== "capture") {
     stopCamera();
@@ -386,6 +387,9 @@ function navigate(route, options = {}) {
   }
   if (previousRoute === "control" && validRoute !== "control") {
     stopControlConsole();
+  }
+  if (previousRoute === "mirror" && validRoute !== "mirror") {
+    setMirrorActive(false);
   }
   state.view = validRoute;
   document.body.dataset.view = validRoute;
@@ -401,6 +405,9 @@ function navigate(route, options = {}) {
   if (validRoute === "training") renderTrainingState();
   if (validRoute === "control" && previousRoute !== "control") {
     startControlConsole();
+  }
+  if (validRoute === "mirror") {
+    setMirrorActive(true);
   }
   if (!options.preserveScroll) window.scrollTo({ top: 0, behavior: options.instant ? "auto" : "smooth" });
   if (options.hash !== false) {
@@ -2089,6 +2096,7 @@ function init() {
   if (state.control.phoneSessionId) startPhoneControlLoop();
   checkApiHealth();
   prepareModel();
+  initMirror();
 }
 
 init();

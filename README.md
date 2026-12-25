@@ -15,6 +15,7 @@
 - 五项指标：头颈侧倾、高低肩、躯干侧倾、骨盆侧倾、膝线偏移。
 - 0–100 分段加权评分、关注标签、原图骨骼叠加、雷达图和训练动作匹配。
 - 跟练计时、暂停、上一/下一动作与完成状态。
+- **3D 动作镜像**：摄像头实时捕捉动作，驱动 3D 人物同步运动（跳舞/跳高/蹲下/踢腿）；支持内置人偶与 Blender 模型（.glb）两种模式；Three.js 与 MediaPipe 全部本地化。
 - FastAPI JSON / multipart 两种分析入口；原始图片不在服务端持久化。
 - Uni-app 相机壳、重力测倾、真实姿态提供者注册接口、报告与跟练页面。
 
@@ -51,6 +52,16 @@ cd backend
 要体验没有真实相机或姿态传感器的完整流程，点击首页的“查看示例报告”，或拍摄页底部的“使用示例数据预览流程”。演示报告会明确显示“演示数据”。
 
 上一版单页实时检测器仍保留在 <http://127.0.0.1:8000/realtime.html>。
+
+## 3D 动作镜像（新功能）
+
+macOS 双击项目根目录的 `Start_3D_Mirror.command`，自动启动服务并打开 `/#mirror` 页面：
+
+1. 点“演示动作”先看 3D 人物自己跳舞（不需要摄像头）；
+2. 点“用摄像头开始”并允许摄像头，站到画面里做动作，3D 人物实时同步；
+3. 想换成自己做的 3D 人物：选“Blender 3D 人物”加载内置模型，或用 `tools/blender_make_character.py` 在 Blender 里一键生成后上传 `.glb`。
+
+详见 `docs/3D动作镜像使用说明.md`。Blender 4.5.9 LTS 已本地安装于 `/Applications/Blender.app`（Intel Mac）。
 
 ## 电脑遥控手机测试
 
@@ -178,7 +189,7 @@ npm run test:syntax
 - 全部前后端与 Uni-app 源码
 - 自带本地 HTTPS 媒体模型与 WASM
 - Python 依赖版本、测试与安装脚本
-- 启动器 `Start_Phone_Test.command`
+- 启动器 `Start_Phone_Test.command` 与 `Start_3D_Mirror.command`
 - 实施计划、交接说明与验收截图
 
 其他智能体解压后先读 `README.md`，再读 `Plan/1_AI_posture_system_plan.md` 和 `.ai-memory/handoff.md`，执行 `./install.sh` 即可恢复开发环境。

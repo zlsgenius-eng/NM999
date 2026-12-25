@@ -1,6 +1,6 @@
 ## Handoff Checkpoint
 
-**更新时间**: 2026-12-14 21:15
+**更新时间**: 2026-12-14（3D 动作镜像版本）
 **当前目标**: 交付 AI 智能体态识别系统全栈原型
 **当前阶段**: 可运行原型已交付；真实移动端模型与真机验证待接入
 **完成度**: 原型主线约 90%
@@ -15,9 +15,13 @@
 - 新增电脑控制台：手机扫码配对后实时回传角度、入框、关键点、稳定和五项指标；电脑可远程开关相机、切换镜头、校准、演示校验和拍摄
 - 控制会话使用内存 TTL 存储，不持久化影像或遥测；电脑轮询状态、手机每 700ms 回传并确认命令
 - `Start_Phone_Test.command` 改为生成 HTTPS 通道后自动打开电脑控制台并显示配对二维码
+- **新增 3D 动作镜像**：摄像头实时捕捉动作驱动 3D 人物同步运动（跳舞/跳高/蹲下/踢腿），支持简易人偶与 Blender 模型（.glb）双模式；Three.js 0.160（含 GLTFLoader/BufferGeometryUtils）与 MediaPipe 全部本地化到 `web/vendor/`
+- Blender 4.5.9 LTS 已安装到 `/Applications/Blender.app`（Intel Mac，x86_64）；`tools/blender_make_character.py` 可一键生成骨架+绑骨+导出 GLB，已实测成功并生成 `web/vendor/models/align_character.glb` 与 `docs/3D动作镜像/blender_source.blend`
+- 新增 `Start_3D_Mirror.command` 双击启动器；新增 `docs/3D动作镜像使用说明.md`
+- Web 纯函数测试 7→12 项（新增 `web/test/mirror-math.test.mjs`）通过；浏览器自动化（Playwright）验证镜像页零报错、演示动作 120+ FPS、内置 Blender 模型与上传 .glb 均正常渲染
 - 示例报告、雷达图、骨骼叠加、关注标签和跟练计时已通过浏览器验证
 - 桌面 1440px 与移动 390px 截图与布局检查完成 -> `docs/screenshots/`
-- Web 纯函数 7 项测试通过 -> `web/test/core.test.mjs`
+- Web 纯函数测试通过（7 项 core + 5 项 mirror-math） -> `web/test/core.test.mjs`, `web/test/mirror-math.test.mjs`
 - Uni-app 四页源码、API/存储/传感器/姿态提供者接口完成 -> `uniapp/`
 - Uni-app JS、JSON、Vue SFC 编译校验通过
 - 启动、验证、限制与真机待办已写入 -> `README.md`, `uniapp/README.md`
@@ -27,6 +31,8 @@
 - 真实人体照片、iOS/Android 相机、设备姿态与微信小程序上传需真机测试。
 - 六项参考范围仍需专业人员逐条核准。
 - 训练动作参照图、云端账户、历史同步和 PDF 导出不在本轮范围。
+- 3D 镜像尚未用真实摄像头做真人同步演示（自动化环境无摄像头）；建议用户按说明书用 `Start_3D_Mirror.command` 实际体验。
+- 侧面六项指标、`posture_rules.json` 等 PRD V1.1 内容仍未实现。
 
 ### 关键决策
 - 正面图只测头颈侧倾，不伪造矢状面头前引。
@@ -38,7 +44,7 @@
 - **首读文件**: `Plan/1_AI_posture_system_plan.md`
 - **启动命令**: `cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000`
 - **验证命令**: `./install.sh`；或分别运行 `cd backend && .venv/bin/python -m pytest tests -q`、`cd web && npm test`、`cd uniapp && npm run test:syntax`
-- **验证路径**: 后端 pytest（30）→ HTTP TestClient → Web Node 测试（7）→ Vue SFC 校验 → 浏览器桌面/移动 DOM、控制台遥测与远程命令确认
+- **验证路径**: 后端 pytest（30）→ HTTP TestClient → Web Node 测试（12）→ Vue SFC 校验 → 浏览器桌面/移动 DOM、控制台遥测与远程命令确认；镜像页用 Playwright 验证零报错与模型渲染
 
 ### GitHub 同步规则
 - 远端：`origin` → `https://github.com/zlsgenius-eng/NM999.git`

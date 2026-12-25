@@ -1303,3 +1303,130 @@ h1, h2, h3 { font-family: var(--font-display); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; }
 }
+
+/* ============ 3D 动作镜像 ============ */
+.mirror-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: stretch;
+}
+.mirror-stage-card,
+.mirror-control-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+.mirror-stage-card {
+  position: relative;
+  min-height: 460px;
+  background:
+    radial-gradient(circle at 50% 40%, rgba(143, 223, 189, 0.18), transparent 60%),
+    linear-gradient(180deg, #eef5f1, #dfeae4);
+}
+.mirror-canvas-wrap {
+  position: absolute;
+  inset: 0;
+}
+.mirror-canvas-wrap canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.mirror-fps {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  color: var(--pine);
+  background: rgba(255, 253, 248, 0.82);
+  box-shadow: var(--shadow-sm);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.mirror-video {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  width: 27%;
+  max-width: 220px;
+  aspect-ratio: 3 / 4;
+  border-radius: 14px;
+  border: 2px solid rgba(255, 253, 248, 0.9);
+  box-shadow: var(--shadow-md);
+  object-fit: cover;
+  background: #102a24;
+}
+.mirror-control-card { display: flex; flex-direction: column; gap: 16px; padding: 20px; }
+.mirror-control-card .panel-title { padding: 0 0 4px; }
+.mirror-model-status {
+  align-self: center;
+  padding: 6px 10px;
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--paper-deep);
+  font-size: 9px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.mirror-action-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.mirror-action-row .btn { min-height: 44px; padding: 0 16px; font-size: 11px; }
+.mirror-toggle-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+}
+.mirror-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.mirror-toggle input { accent-color: var(--pine-2); }
+.mirror-model-row {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--line-strong);
+  background: rgba(255, 253, 248, 0.55);
+}
+.mirror-model-row label { color: var(--muted); font-size: 9px; font-weight: 700; }
+.mirror-model-row select {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  background: var(--surface-solid);
+  font: inherit;
+  font-size: 12px;
+}
+.mirror-model-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.mirror-model-actions .btn { min-height: 38px; padding: 0 12px; font-size: 10px; }
+.mirror-hint {
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  color: var(--ink-soft);
+  background: var(--mint-soft);
+  font-size: 11px;
+  line-height: 1.7;
+}
+#mirrorCameraBadge[data-state="on"] { color: var(--pine); background: var(--mint-soft); }
+#mirrorCameraBadge[data-state="demo"] { color: #8a5a14; background: var(--amber-soft); }
+@media (max-width: 900px) {
+  .mirror-grid { grid-template-columns: 1fr; }
+  .mirror-stage-card { min-height: 360px; }
+}
