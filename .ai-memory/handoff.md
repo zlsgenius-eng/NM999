@@ -1,6 +1,6 @@
 ## Handoff Checkpoint
 
-**更新时间**: 2026-12-14（3D 动作镜像版本）
+**更新时间**: 2026-12-26（3D 卡通角色与全屏版本）
 **当前目标**: 交付 AI 智能体态识别系统全栈原型
 **当前阶段**: 可运行原型已交付；真实移动端模型与真机验证待接入
 **完成度**: 原型主线约 90%
@@ -21,8 +21,15 @@
 - Web 纯函数测试 7→12 项（新增 `web/test/mirror-math.test.mjs`）通过；浏览器自动化（Playwright）验证镜像页零报错、演示动作 120+ FPS、内置 Blender 模型与上传 .glb 均正常渲染
 - 示例报告、雷达图、骨骼叠加、关注标签和跟练计时已通过浏览器验证
 - 桌面 1440px 与移动 390px 截图与布局检查完成 -> `docs/screenshots/`
-- Web 纯函数测试通过（7 项 core + 5 项 mirror-math） -> `web/test/core.test.mjs`, `web/test/mirror-math.test.mjs`
+- Web 测试通过（7 项 core + 5 项 mirror-math + 4 项 GLB 资产） -> `web/test/`
 - 修复镜像页摄像头无法启动：初始化时未绑定 `#mirrorVideo`，导致 `srcObject` 空指针；现已绑定视频元素、补充分辨率降级与权限/占用/非安全上下文的中文错误提示，并用 Playwright 虚拟摄像头验证 1280×720 视频流与模型就绪
+- 镜像页新增进入即大画面、右上角全屏按钮、Fullscreen API + WebKit 前缀 + 页面内固定大屏降级；从顶部导航真实点击进入时会尝试自动全屏，Esc 可退出，离开页面时清理全屏状态
+- 使用本机 Blender 4.5.9 新增并实际生成三款卡通 GLB：`character_mint.glb`（薄荷小人）、`character_cat.glb`（橘猫）、`character_robot.glb`（机器人），并重做经典 `align_character.glb`；页面下拉框可直接切换，也保留自定义 GLB 上传
+- 新增各角色可编辑 `.blend` 源文件到 `docs/3D动作镜像/characters/`；`tools/blender_make_character.py` 支持一次生成全部或 `--only` 指定角色
+- 修复 Blender 坐标轴向错误：建模脚本现统一把“X 左右、Y 上下、Z 前后”转换为 Blender Z-up，避免导出后人物躺下；同时加长躯干/颈部并拉远相机，保证全身入镜
+- 修复“重置姿势”把 GLB 骨骼局部位置清零导致模型塌缩的问题：现在恢复加载时记录的 rest position/quaternion；未开摄像头时隐藏本地视频黑框
+- 新增 4 项 GLB 资产测试，校验 20 根必需骨骼、多材质、单蒙皮及 Y 轴站立朝向；Web 测试总数 16 项通过
+- Playwright 已验证四款模型加载、演示动作驱动腕/踝/头、原生全屏、无 Fullscreen API 时的手机大屏降级、390px 移动布局无横向溢出及零页面异常
 - Uni-app 四页源码、API/存储/传感器/姿态提供者接口完成 -> `uniapp/`
 - Uni-app JS、JSON、Vue SFC 编译校验通过
 - 启动、验证、限制与真机待办已写入 -> `README.md`, `uniapp/README.md`
@@ -45,7 +52,7 @@
 - **首读文件**: `Plan/1_AI_posture_system_plan.md`
 - **启动命令**: `cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000`
 - **验证命令**: `./install.sh`；或分别运行 `cd backend && .venv/bin/python -m pytest tests -q`、`cd web && npm test`、`cd uniapp && npm run test:syntax`
-- **验证路径**: 后端 pytest（30）→ HTTP TestClient → Web Node 测试（12）→ Vue SFC 校验 → 浏览器桌面/移动 DOM、控制台遥测与远程命令确认；镜像页用 Playwright 验证零报错与模型渲染
+- **验证路径**: 后端 pytest（30）→ HTTP TestClient → Web Node 测试（16）→ Vue/JS 语法校验 → 浏览器桌面/移动 DOM、控制台遥测与远程命令确认；镜像页用 Playwright 验证零报错、角色切换、动作驱动和全屏
 
 ### GitHub 同步规则
 - 远端：`origin` → `https://github.com/zlsgenius-eng/NM999.git`

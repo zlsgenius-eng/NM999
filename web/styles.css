@@ -1360,7 +1360,11 @@ h1, h2, h3 { font-family: var(--font-display); }
   box-shadow: var(--shadow-md);
   object-fit: cover;
   background: #102a24;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease;
 }
+.mirror-video.is-live { opacity: 1; }
 .mirror-control-card { display: flex; flex-direction: column; gap: 16px; padding: 20px; }
 .mirror-control-card .panel-title { padding: 0 0 4px; }
 .mirror-model-status {
@@ -1426,7 +1430,110 @@ h1, h2, h3 { font-family: var(--font-display); }
 }
 #mirrorCameraBadge[data-state="on"] { color: var(--pine); background: var(--mint-soft); }
 #mirrorCameraBadge[data-state="demo"] { color: #8a5a14; background: var(--amber-soft); }
+/* 进入镜像页即使用接近整个浏览器窗口的大画面。 */
+body[data-view="mirror"] { --shell: min(1560px, calc(100% - 32px)); }
+body[data-view="mirror"] #main { padding-top: 22px; padding-bottom: 34px; }
+body[data-view="mirror"] .page-heading { margin-bottom: 18px; }
+body[data-view="mirror"] .page-heading h1 { font-size: clamp(30px, 3vw, 42px); }
+body[data-view="mirror"] .page-heading > div > p:last-child { max-width: 820px; margin-bottom: 0; }
+body[data-view="mirror"] .mirror-stage-card {
+  min-height: clamp(520px, calc(100vh - 255px), 860px);
+}
+.mirror-stage-tools {
+  position: absolute;
+  z-index: 4;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  gap: 8px;
+}
+.mirror-fullscreen-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid rgba(16, 42, 36, 0.12);
+  border-radius: 999px;
+  color: var(--pine);
+  background: rgba(255, 253, 248, 0.9);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 750;
+  backdrop-filter: blur(12px);
+}
+.mirror-fullscreen-button:hover,
+.mirror-fullscreen-button.is-active { background: var(--pine); color: var(--surface-solid); }
+.mirror-fullscreen-button span[aria-hidden="true"] { font-size: 17px; line-height: 1; }
+
+#mirrorWorkspace:fullscreen,
+#mirrorWorkspace:-webkit-full-screen {
+  width: 100vw;
+  height: 100vh;
+  padding: 16px;
+  border: 0;
+  border-radius: 0;
+  background: var(--paper);
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 14px;
+  overflow: hidden;
+}
+#mirrorWorkspace:fullscreen .mirror-stage-card,
+#mirrorWorkspace:-webkit-full-screen .mirror-stage-card { min-height: 0; height: 100%; }
+#mirrorWorkspace:fullscreen .mirror-control-card,
+#mirrorWorkspace:-webkit-full-screen .mirror-control-card { overflow-y: auto; }
+
+/* 不支持原生元素全屏时（例如部分 iPhone Safari）的页面内大屏。 */
+body.mirror-focus-mode { overflow: hidden; }
+body.mirror-focus-mode .topbar,
+body.mirror-focus-mode .footer,
+body.mirror-focus-mode .ambient { display: none; }
+body.mirror-focus-mode #main { width: 100%; max-width: none; padding: 0; }
+body.mirror-focus-mode .mirror-view .page-heading,
+body.mirror-focus-mode .mirror-view > .section-block,
+body.mirror-focus-mode .mirror-view > .boundary-card { display: none; }
+body.mirror-focus-mode #mirrorWorkspace {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  padding: 16px;
+  border-radius: 0;
+  background: var(--paper);
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 14px;
+}
+body.mirror-focus-mode .mirror-stage-card { min-height: 0; height: 100%; }
+body.mirror-focus-mode .mirror-control-card { overflow-y: auto; }
+
 @media (max-width: 900px) {
+  body[data-view="mirror"] { --shell: calc(100% - 24px); }
   .mirror-grid { grid-template-columns: 1fr; }
-  .mirror-stage-card { min-height: 360px; }
+  .mirror-stage-card { min-height: 62vh; }
+  #mirrorWorkspace:fullscreen,
+  #mirrorWorkspace:-webkit-full-screen,
+  body.mirror-focus-mode #mirrorWorkspace {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) auto;
+    padding: 10px;
+    gap: 10px;
+    overflow: hidden;
+  }
+  #mirrorWorkspace:fullscreen .mirror-control-card,
+  #mirrorWorkspace:-webkit-full-screen .mirror-control-card,
+  body.mirror-focus-mode .mirror-control-card {
+    max-height: 42vh;
+    padding: 14px;
+  }
+}
+@media (max-width: 560px) {
+  body[data-view="mirror"] #main { padding-top: 12px; }
+  body[data-view="mirror"] .page-heading .eyebrow { display: none; }
+  body[data-view="mirror"] .page-heading h1 { font-size: 28px; }
+  body[data-view="mirror"] .mirror-stage-card { min-height: 58vh; }
+  .mirror-video { width: 32%; right: 10px; bottom: 10px; }
+  .mirror-fullscreen-button { padding: 0 10px; }
 }

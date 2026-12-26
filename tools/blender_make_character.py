@@ -1,35 +1,34 @@
 #!/usr/bin/env python3
-"""Blender 一键生成 3D 动作镜像人物。
+"""用本机 Blender 生成 3D 动作镜像所需的卡通人物。
 
-在 Blender 里运行本脚本（或命令行运行），会自动：
-  1. 创建一套 20 根骨骼的骨架（骨骼名与页面映射表一致）；
-  2. 生成一个方块风格的人形身体并自动绑骨；
-  3. 导出 web/vendor/models/align_character.glb，供页面“Blender 3D 人物”模式加载；
-  4. 保存一份可编辑的 .blend 源文件到 docs/3D动作镜像/。
-
-用法一（命令行，自动导出）：
+运行（项目根目录）：
   /Applications/Blender.app/Contents/MacOS/Blender --background --python tools/blender_make_character.py
 
-用法二（Blender 界面内）：
-  打开 Blender → 顶部菜单 Scripting 工作区 → 新建文本 → 粘贴本文件内容 → 点运行 ▶
-  （脚本会直接在当前场景创建人物并导出 GLB）
+只生成其中一款：
+  ... --python tools/blender_make_character.py -- --only mint
 
-骨骼命名（页面按这些名字映射，不要改）：
+生成角色：
+  mint   薄荷卡通小人
+  cat    橘猫卡通人物
+  robot  机器人
+  align  经典方块人物
+
+所有角色共用同一套 20 根骨骼。页面按骨骼名称驱动，请勿改名：
   hips spine neck head
   shoulder_l elbow_l wrist_l hand_l   shoulder_r elbow_r wrist_r hand_r
   hip_l knee_l ankle_l foot_l         hip_r knee_r ankle_r foot_r
 """
-import os
+import math
 import sys
 from pathlib import Path
 
-import bpy  # noqa
+import bpy
+from mathutils import Vector
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_GLB_OUT = PROJECT_ROOT / "web" / "vendor" / "models" / "align_character.glb"
-DEFAULT_BLEND_OUT = PROJECT_ROOT / "docs" / "3D动作镜像" / "blender_source.blend"
+MODEL_DIR = PROJECT_ROOT / "web" / "vendor" / "models"
+BLEND_DIR = PROJECT_ROOT / "docs" / "3D动作镜像" / "characters"
 
-# 骨骼：(名字, 父骨骼名, 世界坐标 head, 世界坐标 tail)，单位米
 ARMATURE = [
     ("hips", None, (0, -0.24, 0), (0, 0.72, 0)),
     ("spine", "hips", (0, 0.72, 0), (0, 1.36, 0)),
@@ -52,60 +51,81 @@ ARMATURE = [
     ("ankle_r", "knee_r", (0.18, -1.6, 0), (0.18, -1.88, 0)),
     ("foot_r", "ankle_r", (0.18, -1.88, 0), (0.18, -1.9, 0.14)),
 ]
-BONE_NAMES = [item[0] for item in ARMATURE]
 
-# 身体方块：(名字, 中心, 尺寸, 骨骼名列表, 权重列表)
-SEGMENTS = [
-    ("pelvis", (0, -0.33, 0), (0.34, 0.2, 0.18), ["hips"], [1.0]),
-    ("torso", (0, 0.52, 0), (0.36, 1.46, 0.18), ["hips", "spine", "neck"], [0.25, 0.5, 0.25]),
-    ("neck", (0, 1.38, 0), (0.12, 0.14, 0.12), ["spine", "neck"], [0.5, 0.5]),
-    ("head", (0, 1.58, 0), (0.26, 0.28, 0.24), ["head"], [1.0]),
-    ("upperL", (-0.365, 0.52, 0), (0.09, 0.4, 0.09), ["shoulder_l"], [1.0]),
-    ("foreL", (-0.38, 0.12, 0), (0.08, 0.4, 0.08), ["elbow_l"], [1.0]),
-    ("handL", (-0.39, -0.19, 0), (0.07, 0.22, 0.07), ["wrist_l"], [1.0]),
-    ("upperR", (0.365, 0.52, 0), (0.09, 0.4, 0.09), ["shoulder_r"], [1.0]),
-    ("foreR", (0.38, 0.12, 0), (0.08, 0.4, 0.08), ["elbow_r"], [1.0]),
-    ("handR", (0.39, -0.19, 0), (0.07, 0.22, 0.07), ["wrist_r"], [1.0]),
-    ("thighL", (-0.165, -0.56, 0), (0.13, 0.64, 0.13), ["hip_l"], [1.0]),
-    ("shinL", (-0.18, -1.24, 0), (0.1, 0.72, 0.1), ["knee_l"], [1.0]),
-    ("footL", (-0.18, -1.75, 0.07), (0.1, 0.3, 0.16), ["ankle_l"], [1.0]),
-    ("thighR", (0.165, -0.56, 0), (0.13, 0.64, 0.13), ["hip_r"], [1.0]),
-    ("shinR", (0.18, -1.24, 0), (0.1, 0.72, 0.1), ["knee_r"], [1.0]),
-    ("footR", (0.18, -1.75, 0.07), (0.1, 0.3, 0.16), ["ankle_r"], [1.0]),
-]
+STYLES = {
+    "mint": {
+        "label": "薄荷卡通小人", "body": "#65C9A8", "belly": "#D8F4E7",
+        "accent": "#173F35", "joint": "#8FE0C2", "skin": "#F2D2B5",
+        "square": False, "robot": False, "cat": False, "hair": True,
+    },
+    "cat": {
+        "label": "橘猫卡通人物", "body": "#F2A65A", "belly": "#FFF0D2",
+        "accent": "#5B3424", "joint": "#FFC987", "skin": "#FFF0D2",
+        "square": False, "robot": False, "cat": True, "hair": False,
+    },
+    "robot": {
+        "label": "机器人", "body": "#8CA6B8", "belly": "#DCEAF0",
+        "accent": "#17313D", "joint": "#527184", "skin": "#C8D9E2",
+        "glow": "#73F2D0", "square": True, "robot": True, "cat": False, "hair": False,
+    },
+    "align": {
+        "label": "经典方块人物", "body": "#8CDFBE", "belly": "#BFF0DB",
+        "accent": "#19483D", "joint": "#65C9A8", "skin": "#F0D9B8",
+        "square": True, "robot": False, "cat": False, "hair": False,
+    },
+}
 
 
-def build_box(verts, faces, cx, cy, cz, sx, sy, sz):
-    base = len(verts)
-    hx, hy, hz = sx / 2, sy / 2, sz / 2
-    faces_data = [
-        ([(hx, hy, hz), (hx, -hy, hz), (hx, -hy, -hz), (hx, hy, -hz)]),
-        ([(-hx, hy, -hz), (-hx, -hy, -hz), (-hx, -hy, hz), (-hx, hy, hz)]),
-        ([(hx, hy, hz), (-hx, hy, hz), (-hx, hy, -hz), (hx, hy, -hz)]),
-        ([(hx, -hy, -hz), (-hx, -hy, -hz), (-hx, -hy, hz), (hx, -hy, hz)]),
-        ([(hx, hy, hz), (hx, -hy, hz), (-hx, -hy, hz), (-hx, hy, hz)]),
-        ([(hx, hy, -hz), (-hx, hy, -hz), (-hx, -hy, -hz), (hx, -hy, -hz)]),
-    ]
-    for corners in faces_data:
-        face = []
-        for (dx, dy, dz) in corners:
-            verts.append((cx + dx, cy + dy, cz + dz))
-            face.append(base)
-            base += 1
-        faces.append(face)
+def to_blender(point):
+    """页面建模坐标 (左右 X, 上下 Y, 前后 Z) -> Blender (X, -前后, 上下 Z)。"""
+    return (point[0], -point[2], point[1])
+
+
+def scale_to_blender(scale):
+    return (scale[0], scale[2], scale[1])
+
+
+def srgb_to_linear(value):
+    value = value / 255.0
+    return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+
+
+def rgba(hex_color):
+    hex_color = hex_color.lstrip("#")
+    return tuple(srgb_to_linear(int(hex_color[i:i + 2], 16)) for i in (0, 2, 4)) + (1.0,)
+
+
+def reset_scene():
+    if bpy.context.object and bpy.context.object.mode != "OBJECT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.ops.object.delete(use_global=False)
+    for collection in (
+        bpy.data.meshes, bpy.data.armatures, bpy.data.curves,
+        bpy.data.materials, bpy.data.actions, bpy.data.cameras, bpy.data.lights,
+    ):
+        for block in list(collection):
+            if block.users == 0:
+                collection.remove(block)
+
+
+def select_only(obj):
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
 
 
 def create_armature():
-    arm_data = bpy.data.armatures.new("AlignArmature")
-    arm_obj = bpy.data.objects.new("AlignArmature", arm_data)
+    arm_data = bpy.data.armatures.new("MirrorRig")
+    arm_obj = bpy.data.objects.new("MirrorRig", arm_data)
     bpy.context.collection.objects.link(arm_obj)
-    bpy.context.view_layer.objects.active = arm_obj
+    select_only(arm_obj)
     bpy.ops.object.mode_set(mode="EDIT")
     edit_bones = {}
-    for name, _parent, head, tail in ARMATURE:
+    for name, parent, head, tail in ARMATURE:
         bone = arm_data.edit_bones.new(name)
-        bone.head = head
-        bone.tail = tail
+        bone.head = to_blender(head)
+        bone.tail = to_blender(tail)
         bone.roll = 0.0
         edit_bones[name] = bone
     for name, parent, _head, _tail in ARMATURE:
@@ -115,73 +135,339 @@ def create_armature():
     return arm_obj
 
 
-def create_mesh(arm_obj):
-    verts = []
-    faces = []
-    for _name, (cx, cy, cz), (sx, sy, sz), _jids, _ws in SEGMENTS:
-        build_box(verts, faces, cx, cy, cz, sx, sy, sz)
+class CharacterBuilder:
+    def __init__(self, style_key):
+        self.key = style_key
+        self.style = STYLES[style_key]
+        self.parts = []
+        self.materials = {}
 
-    mesh_data = bpy.data.meshes.new("AlignBody")
-    mesh_obj = bpy.data.objects.new("AlignBody", mesh_data)
-    bpy.context.collection.objects.link(mesh_obj)
-    mesh_data.from_pydata(verts, [], faces)
-    mesh_data.update()
+    def material(self, role):
+        if role in self.materials:
+            return self.materials[role]
+        color = self.style.get(role, self.style["body"])
+        mat = bpy.data.materials.new(f"{self.key}_{role}")
+        mat.use_nodes = True
+        bsdf = mat.node_tree.nodes.get("Principled BSDF")
+        metallic = 0.55 if self.style["robot"] and role in ("body", "joint") else 0.05
+        roughness = 0.36 if self.style["robot"] else 0.72
+        if bsdf:
+            bsdf.inputs["Base Color"].default_value = rgba(color)
+            bsdf.inputs["Roughness"].default_value = roughness
+            bsdf.inputs["Metallic"].default_value = metallic
+            if role == "glow":
+                if "Emission Color" in bsdf.inputs:
+                    bsdf.inputs["Emission Color"].default_value = rgba(color)
+                elif "Emission" in bsdf.inputs:
+                    bsdf.inputs["Emission"].default_value = rgba(color)
+                if "Emission Strength" in bsdf.inputs:
+                    bsdf.inputs["Emission Strength"].default_value = 2.4
+        self.materials[role] = mat
+        return mat
 
-    # 顶点组（按骨骼名 + 权重）
-    offset = 0
-    for _name, (_cx, _cy, _cz), (_sx, _sy, _sz), bone_names, weights in SEGMENTS:
-        seg_vertex_count = 24
-        for bone_name, weight in zip(bone_names, weights):
-            group = mesh_obj.vertex_groups.new(name=bone_name)
-            group.add(list(range(offset, offset + seg_vertex_count)), weight, "ADD")
-        offset += seg_vertex_count
+    def register(self, obj, bone, weights=None):
+        if obj.type == "CURVE":
+            select_only(obj)
+            bpy.ops.object.convert(target="MESH")
+            obj = bpy.context.object
+        roles = weights or {bone: 1.0}
+        if isinstance(roles, str):
+            roles = {roles: 1.0}
+        for name, weight in roles.items():
+            group = obj.vertex_groups.get(name) or obj.vertex_groups.new(name=name)
+            group.add(list(range(len(obj.data.vertices))), weight, "REPLACE")
+        self.parts.append(obj)
+        return obj
 
-    # 材质
-    mat = bpy.data.materials.new("AlignBodyMat")
-    mat.use_nodes = True
-    bsdf = mat.node_tree.nodes.get("Principled BSDF")
-    if bsdf:
-        bsdf.inputs["Base Color"].default_value = (0.55, 0.88, 0.78, 1.0)
-        bsdf.inputs["Roughness"].default_value = 0.7
-    mesh_obj.data.materials.append(mat)
+    def sphere(self, name, location, scale, bone, role="body", segments=24):
+        bpy.ops.mesh.primitive_uv_sphere_add(
+            segments=segments, ring_count=16, radius=1.0, location=to_blender(location),
+        )
+        obj = bpy.context.object
+        obj.name = name
+        obj.scale = scale_to_blender(scale)
+        select_only(obj)
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        obj.data.materials.append(self.material(role))
+        return self.register(obj, bone)
 
-    # 骨架修改器 + 父子关系（glTF 规范要求骨架是蒙皮网格的父级）
-    modifier = mesh_obj.modifiers.new("Armature", "ARMATURE")
-    modifier.object = arm_obj
-    mesh_obj.parent = arm_obj
-    return mesh_obj
+    def box(self, name, location, dimensions, bone, role="body", bevel=0.06, rotation=None):
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=to_blender(location))
+        obj = bpy.context.object
+        obj.name = name
+        obj.scale = scale_to_blender(dimensions)
+        if rotation is not None:
+            obj.rotation_mode = "QUATERNION"
+            obj.rotation_quaternion = rotation
+        select_only(obj)
+        bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+        if bevel > 0:
+            modifier = obj.modifiers.new("SoftEdges", "BEVEL")
+            modifier.width = min(bevel, min(dimensions) * 0.35)
+            modifier.segments = 3
+            bpy.ops.object.modifier_apply(modifier=modifier.name)
+        obj.data.materials.append(self.material(role))
+        return self.register(obj, bone)
+
+    def ellipsoid_between(self, name, start, end, radius, bone, role="body"):
+        start_v, end_v = Vector(to_blender(start)), Vector(to_blender(end))
+        direction = end_v - start_v
+        midpoint = (start_v + end_v) * 0.5
+        rotation = direction.to_track_quat("Z", "Y")
+        bpy.ops.mesh.primitive_uv_sphere_add(
+            segments=20, ring_count=12, radius=1.0, location=midpoint,
+        )
+        obj = bpy.context.object
+        obj.name = name
+        obj.rotation_mode = "QUATERNION"
+        obj.rotation_quaternion = rotation
+        obj.scale = (radius, radius, max(direction.length * 0.52, radius))
+        select_only(obj)
+        bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+        obj.data.materials.append(self.material(role))
+        return self.register(obj, bone)
+
+    def cone_between(self, name, start, end, radius, bone, role="body"):
+        start_v, end_v = Vector(to_blender(start)), Vector(to_blender(end))
+        direction = end_v - start_v
+        bpy.ops.mesh.primitive_cone_add(
+            vertices=24, radius1=radius, radius2=0.0, depth=direction.length,
+            location=(start_v + end_v) * 0.5,
+        )
+        obj = bpy.context.object
+        obj.name = name
+        obj.rotation_mode = "QUATERNION"
+        obj.rotation_quaternion = direction.to_track_quat("Z", "Y")
+        select_only(obj)
+        bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+        obj.data.materials.append(self.material(role))
+        return self.register(obj, bone)
+
+    def tube(self, name, points, radius, bone, role="accent"):
+        curve = bpy.data.curves.new(name, "CURVE")
+        curve.dimensions = "3D"
+        curve.resolution_u = 12
+        curve.bevel_depth = radius
+        curve.bevel_resolution = 3
+        spline = curve.splines.new("BEZIER")
+        spline.bezier_points.add(len(points) - 1)
+        for point, coordinate in zip(spline.bezier_points, points):
+            point.co = to_blender(coordinate)
+            point.handle_left_type = "AUTO"
+            point.handle_right_type = "AUTO"
+        obj = bpy.data.objects.new(name, curve)
+        bpy.context.collection.objects.link(obj)
+        obj.data.materials.append(self.material(role))
+        return self.register(obj, bone)
+
+    def build(self):
+        s = self.style
+        torso_weights = {"hips": 0.22, "spine": 0.56, "neck": 0.22}
+
+        # 骨盆、躯干和脖子。
+        if s["square"]:
+            self.box("Pelvis", (0, -0.31, 0), (0.38, 0.25, 0.23), "hips", bevel=0.055)
+            torso = self.box("Torso", (0, 0.52, 0), (0.46, 1.30, 0.26), "spine", bevel=0.08)
+            # box() 默认只绑定一块骨骼；补充平滑混合权重。
+            group = torso.vertex_groups.get("spine")
+            if group:
+                group.remove(list(range(len(torso.data.vertices))))
+            for bone, weight in torso_weights.items():
+                torso.vertex_groups.new(name=bone).add(
+                    list(range(len(torso.data.vertices))), weight, "REPLACE",
+                )
+            self.box("ChestPanel", (0, 0.53, 0.137), (0.28, 0.34, 0.025), "spine",
+                     role="belly", bevel=0.025)
+        else:
+            self.sphere("Pelvis", (0, -0.31, 0), (0.21, 0.15, 0.14), "hips")
+            torso = self.sphere("Torso", (0, 0.48, 0), (0.255, 0.66, 0.175), "spine")
+            group = torso.vertex_groups.get("spine")
+            if group:
+                group.remove(list(range(len(torso.data.vertices))))
+            for bone, weight in torso_weights.items():
+                torso.vertex_groups.new(name=bone).add(
+                    list(range(len(torso.data.vertices))), weight, "REPLACE",
+                )
+            self.sphere("Belly", (0, 0.46, 0.158), (0.165, 0.39, 0.027), "spine", role="belly")
+        self.sphere("Neck", (0, 1.30, 0), (0.09, 0.23, 0.09), "neck", role="skin")
+
+        # 手臂：肩、上臂、前臂、手掌，左右共用同一骨骼约定。
+        for side, sign in (("l", -1), ("r", 1)):
+            shoulder = (sign * 0.35, 0.70, 0)
+            elbow = (sign * 0.38, 0.31, 0)
+            wrist = (sign * 0.38, -0.08, 0)
+            hand = (sign * 0.39, -0.23, 0.015)
+            self.sphere(f"Shoulder_{side}", shoulder, (0.105, 0.11, 0.105),
+                        f"shoulder_{side}", role="joint")
+            self.ellipsoid_between(f"UpperArm_{side}", shoulder, elbow, 0.083, f"shoulder_{side}")
+            self.ellipsoid_between(f"Forearm_{side}", elbow, wrist, 0.073, f"elbow_{side}", role="joint")
+            self.sphere(f"Hand_{side}", hand, (0.078, 0.115, 0.065), f"hand_{side}", role="skin")
+
+            hip = (sign * 0.15, -0.25, 0)
+            knee = (sign * 0.18, -0.88, 0)
+            ankle = (sign * 0.18, -1.60, 0)
+            self.ellipsoid_between(f"Thigh_{side}", hip, knee, 0.116, f"hip_{side}")
+            self.sphere(f"Knee_{side}", knee, (0.095, 0.095, 0.095), f"knee_{side}", role="joint")
+            self.ellipsoid_between(f"Shin_{side}", knee, ankle, 0.092, f"knee_{side}")
+            if s["robot"]:
+                self.box(f"Foot_{side}", (sign * 0.18, -1.77, 0.09),
+                         (0.22, 0.30, 0.40), f"ankle_{side}", role="joint", bevel=0.045)
+            else:
+                self.sphere(f"Foot_{side}", (sign * 0.18, -1.77, 0.09),
+                            (0.115, 0.17, 0.225), f"ankle_{side}", role="skin")
+
+        # 头部。机器人使用方头和屏幕，其余使用圆润卡通头。
+        if s["robot"]:
+            self.box("RobotHead", (0, 1.60, 0), (0.59, 0.55, 0.50), "head", bevel=0.09)
+            self.box("FaceScreen", (0, 1.60, 0.263), (0.45, 0.31, 0.026), "head",
+                     role="accent", bevel=0.055)
+            for sign in (-1, 1):
+                self.box(f"RobotEye_{sign}", (sign * 0.115, 1.62, 0.282),
+                         (0.075, 0.095, 0.018), "head", role="glow", bevel=0.025)
+                self.sphere(f"Ear_{sign}", (sign * 0.315, 1.60, 0),
+                            (0.045, 0.10, 0.10), "head", role="joint", segments=20)
+            for index in range(3):
+                self.box(f"MouthGrille_{index}", (0, 1.49 - index * 0.035, 0.283),
+                         (0.19 - index * 0.025, 0.012, 0.012), "head", role="belly", bevel=0.004)
+            self.cylinder_between("AntennaStem", (0, 1.86, 0), (0, 2.04, 0), 0.022, "head")
+            self.sphere("AntennaLight", (0, 2.08, 0), (0.065, 0.065, 0.065),
+                        "head", role="glow", segments=20)
+            self.sphere("ChestLight", (0, 0.64, 0.166), (0.065, 0.065, 0.025),
+                        "spine", role="glow", segments=20)
+        else:
+            self.sphere("Head", (0, 1.59, 0.01), (0.305, 0.315, 0.275), "head", role="skin")
+            for sign in (-1, 1):
+                self.sphere(f"EyeWhite_{sign}", (sign * 0.112, 1.62, 0.251),
+                            (0.071, 0.088, 0.026), "head", role="belly", segments=20)
+                self.sphere(f"Pupil_{sign}", (sign * 0.112, 1.611, 0.275),
+                            (0.032, 0.047, 0.014), "head", role="accent", segments=20)
+                self.sphere(f"EyeGlint_{sign}", (sign * 0.101, 1.631, 0.287),
+                            (0.010, 0.013, 0.006), "head", role="belly", segments=16)
+            self.sphere("Nose", (0, 1.555, 0.286), (0.032, 0.035, 0.027),
+                        "head", role="body", segments=16)
+            self.tube("Smile", [(-0.075, 1.505, 0.273), (-0.035, 1.482, 0.284),
+                                (0, 1.476, 0.287), (0.035, 1.482, 0.284),
+                                (0.075, 1.505, 0.273)], 0.010, "head", role="accent")
+
+        if s.get("hair"):
+            self.sphere("HairTop", (0, 1.79, -0.025), (0.31, 0.16, 0.28),
+                        "head", role="accent")
+            for sign in (-1, 1):
+                self.sphere(f"HairSide_{sign}", (sign * 0.282, 1.56, -0.005),
+                            (0.065, 0.19, 0.19), "head", role="accent")
+                self.sphere(f"HairFringe_{sign}", (sign * 0.13, 1.765, 0.205),
+                            (0.12, 0.085, 0.075), "head", role="accent", segments=20)
+            self.sphere("HairFringeCenter", (0, 1.79, 0.22), (0.105, 0.09, 0.07),
+                        "head", role="accent", segments=20)
+
+        if s.get("cat"):
+            for sign in (-1, 1):
+                self.cone_between(f"CatEar_{sign}", (sign * 0.14, 1.82, 0.0),
+                                  (sign * 0.23, 2.08, 0.015), 0.115, "head", role="body")
+                self.cone_between(f"CatEarInner_{sign}", (sign * 0.16, 1.85, 0.055),
+                                  (sign * 0.215, 2.025, 0.065), 0.060, "head", role="belly")
+                self.sphere(f"Muzzle_{sign}", (sign * 0.062, 1.515, 0.260),
+                            (0.092, 0.064, 0.045), "head", role="belly", segments=20)
+                for row in range(3):
+                    y = 1.55 - row * 0.035
+                    self.tube(f"Whisker_{sign}_{row}", [
+                        (sign * 0.12, y, 0.282),
+                        (sign * 0.23, y + (1 - row) * 0.012, 0.285),
+                        (sign * 0.34, y + (1 - row) * 0.025, 0.265),
+                    ], 0.0055, "head", role="accent")
+            self.sphere("CatNose", (0, 1.545, 0.303), (0.028, 0.021, 0.018),
+                        "head", role="accent", segments=16)
+            tail_points = [(0.10, -0.34, -0.15), (0.35, -0.22, -0.24),
+                           (0.49, 0.06, -0.25), (0.43, 0.30, -0.17),
+                           (0.30, 0.36, -0.08)]
+            self.tube("CatTail", tail_points, 0.055, "hips", role="body")
+            self.sphere("CatTailTip", tail_points[-1], (0.066, 0.066, 0.066),
+                        "hips", role="belly", segments=20)
+
+        return self.parts
+
+    def cylinder_between(self, name, start, end, radius, bone, role="joint"):
+        start_v, end_v = Vector(to_blender(start)), Vector(to_blender(end))
+        direction = end_v - start_v
+        bpy.ops.mesh.primitive_cylinder_add(
+            vertices=20, radius=1.0, depth=direction.length,
+            location=(start_v + end_v) * 0.5,
+        )
+        obj = bpy.context.object
+        obj.name = name
+        obj.rotation_mode = "QUATERNION"
+        obj.rotation_quaternion = direction.to_track_quat("Z", "Y")
+        obj.scale = (radius, radius, 1.0)
+        select_only(obj)
+        bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+        obj.data.materials.append(self.material(role))
+        return self.register(obj, bone)
 
 
-def export(glb_out, blend_out):
-    glb_out.parent.mkdir(parents=True, exist_ok=True)
-    blend_out.parent.mkdir(parents=True, exist_ok=True)
+def export_character(key, arm_obj, mesh_obj):
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    BLEND_DIR.mkdir(parents=True, exist_ok=True)
+    if key == "align":
+        glb_path = MODEL_DIR / "align_character.glb"
+        blend_path = PROJECT_ROOT / "docs" / "3D动作镜像" / "blender_source.blend"
+    else:
+        glb_path = MODEL_DIR / f"character_{key}.glb"
+        blend_path = BLEND_DIR / f"{key}.blend"
 
     bpy.ops.object.select_all(action="DESELECT")
-    arm_obj = bpy.data.objects.get("AlignArmature")
-    mesh_obj = bpy.data.objects.get("AlignBody")
     arm_obj.select_set(True)
     mesh_obj.select_set(True)
     bpy.context.view_layer.objects.active = mesh_obj
-
     bpy.ops.export_scene.gltf(
-        filepath=str(glb_out),
+        filepath=str(glb_path),
         export_format="GLB",
         use_selection=True,
+        export_apply=False,
+        export_animations=False,
     )
-    print(f"[align-mirror] 已导出 3D 人物: {glb_out}")
+    print(f"[align-mirror] GLB: {glb_path}")
+    bpy.ops.wm.save_as_mainfile(filepath=str(blend_path))
+    print(f"[align-mirror] BLEND: {blend_path}")
 
-    bpy.ops.wm.save_as_mainfile(filepath=str(blend_out))
-    print(f"[align-mirror] 已保存可编辑源文件: {blend_out}")
+
+def generate(key):
+    print(f"[align-mirror] generating {key}: {STYLES[key]['label']}")
+    reset_scene()
+    scene = bpy.context.scene
+    scene.unit_settings.system = "METRIC"
+    scene.unit_settings.scale_length = 1.0
+    arm_obj = create_armature()
+    builder = CharacterBuilder(key)
+    builder.build()
+
+    bpy.ops.object.select_all(action="DESELECT")
+    for part in builder.parts:
+        if part and part.name in bpy.data.objects:
+            part.select_set(True)
+    mesh_obj = builder.parts[0]
+    bpy.context.view_layer.objects.active = mesh_obj
+    bpy.ops.object.join()
+    mesh_obj = bpy.context.object
+    mesh_obj.name = f"{key}_CartoonBody"
+
+    modifier = mesh_obj.modifiers.new("Armature", "ARMATURE")
+    modifier.object = arm_obj
+    mesh_obj.parent = arm_obj
+    export_character(key, arm_obj, mesh_obj)
 
 
 def main():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-    glb_out = Path(args[0]) if args and args[0] else DEFAULT_GLB_OUT
-    blend_out = Path(args[1]) if len(args) > 1 and args[1] else DEFAULT_BLEND_OUT
-
-    arm_obj = create_armature()
-    create_mesh(arm_obj)
-    export(glb_out, blend_out)
+    selected = None
+    if "--only" in args:
+        index = args.index("--only")
+        if index + 1 >= len(args) or args[index + 1] not in STYLES:
+            raise SystemExit("--only 需要是 mint、cat、robot 或 align")
+        selected = args[index + 1]
+    keys = [selected] if selected else ["mint", "cat", "robot", "align"]
+    for key in keys:
+        generate(key)
+    print("[align-mirror] all done")
 
 
 main()

@@ -13,7 +13,7 @@ import {
   movementDelta,
   normalizeAngleDelta,
 } from "./core.js";
-import { initMirror, setMirrorActive } from "./mirror.js?v=20261214e";
+import { enterMirrorFullscreen, initMirror, setMirrorActive } from "./mirror.js?v=20261226a";
 
 const VISION_URL = new URL("./vendor/mediapipe/vision_bundle.mjs", import.meta.url).href;
 const WASM_URL = new URL("./vendor/mediapipe/wasm", import.meta.url).href;
@@ -408,6 +408,10 @@ function navigate(route, options = {}) {
   }
   if (validRoute === "mirror") {
     setMirrorActive(true);
+    if (options.userGesture) {
+      // 浏览器只允许在真实点击等用户手势中进入原生全屏；失败时保留大屏布局。
+      enterMirrorFullscreen({ userInitiated: true }).catch(() => {});
+    }
   }
   if (!options.preserveScroll) window.scrollTo({ top: 0, behavior: options.instant ? "auto" : "smooth" });
   if (options.hash !== false) {
@@ -2018,7 +2022,7 @@ function bindEvents() {
     const routeTarget = event.target.closest("[data-route]");
     if (routeTarget) {
       event.preventDefault();
-      navigate(routeTarget.dataset.route);
+      navigate(routeTarget.dataset.route, { userGesture: event.isTrusted });
       return;
     }
     const controlButton = event.target.closest("[data-control-action]");

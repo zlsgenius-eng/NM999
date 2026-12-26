@@ -20,7 +20,24 @@ import {
 const VISION_URL = new URL("./vendor/mediapipe/vision_bundle.mjs", import.meta.url).href;
 const WASM_URL = new URL("./vendor/mediapipe/wasm", import.meta.url).href;
 const MODEL_URL = new URL("./vendor/models/pose_landmarker_lite.task", import.meta.url).href;
-const DEFAULT_GLB_URL = new URL("./vendor/models/align_character.glb", import.meta.url).href;
+const BUILTIN_CHARACTERS = {
+  mint: {
+    label: "薄荷卡通小人",
+    url: new URL("./vendor/models/character_mint.glb?v=20261226a", import.meta.url).href,
+  },
+  cat: {
+    label: "橘猫卡通人物",
+    url: new URL("./vendor/models/character_cat.glb?v=20261226a", import.meta.url).href,
+  },
+  robot: {
+    label: "机器人",
+    url: new URL("./vendor/models/character_robot.glb?v=20261226a", import.meta.url).href,
+  },
+  align: {
+    label: "经典方块人物",
+    url: new URL("./vendor/models/align_character.glb?v=20261226a", import.meta.url).href,
+  },
+};
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -84,6 +101,10 @@ const state = {
   lastFpsAt: 0,
   worldOpts: { scale: 4, useDepth: true, mirror: true },
   modelStatus: "idle",
+  currentCharacter: "mint",
+  customFile: null,
+  modelLoadId: 0,
+  focusMode: false,
 };
 
 function resolveRef(ref, points, derived) {
@@ -157,16 +178,10 @@ function applyGltfPose(points) {
 }
 
 async function loadGLB(source) {
+  const loadId = ++state.modelLoadId;
   const loader = new GLTFLoader();
   const gltf = await loader.loadAsync(source);
   const model = gltf.scene || gltf.scenes[0];
-  if (state.gltfGroup) {
-    state.scene.remove(state.gltfGroup);
-    disposeObject(state.gltfGroup);
-  }
-  state.gltfGroup = new THREE.Group();
-  state.gltfGroup.add(model);
-  state.scene.add(state.gltfGroup);
 
   const byName = {};
   model.traverse((object) => {
@@ -178,6 +193,8 @@ async function loadGLB(source) {
     parentName: def.parent,
     parent: null,
     bone: byName[def.name] || null,
+    restPosition: byName[def.name] ? byName[def.name].position.clone() : null,
+    restQuaternion: byName[def.name] ? byName[def.name].quaternion.clone() : null,
     localQuat: { x: 0, y: 0, z: 0, w: 1 },
     worldQuat: { x: 0, y: 0, z: 0, w: 1 },
     position: { x: 0, y: 0, z: 0 },
@@ -186,14 +203,101 @@ async function loadGLB(source) {
   const missing = bones.filter((item) => !item.bone);
   if (missing.length) {
     const names = missing.map((item) => item.name);
+    disposeObject(model);
     throw new Error(`模型缺少这些骨骼：${names.join("、")}。请用随附的 Blender 脚本生成人物，或按说明重命名骨骼。`);
   }
+
+  // 快速连续切换时，只让最后一次选择生效，避免旧模型覆盖新模型。
+  if (loadId !== state.modelLoadId) {
+    disposeObject(model);
+    return null;
+  }
+
+  if (state.gltfGroup) {
+    state.scene.remove(state.gltfGroup);
+    disposeObject(state.gltfGroup);
+  }
+  state.gltfGroup = new THREE.Group();
+  state.gltfGroup.add(model);
+  state.scene.add(state.gltfGroup);
+
   const byItem = {};
   for (const item of bones) byItem[item.name] = item;
   for (const item of bones) item.parent = item.parentName ? byItem[item.parentName] : null;
   state.gltfBones = bones;
   state.scene.updateMatrixWorld(true);
   return model;
+}
+
+async function loadCharacter(key) {
+  const select = document.getElementById("mirrorModelSelect");
+  const reloadButton = document.getElementById("mirrorLoadDefaultButton");
+  if (key === "puppet") {
+    state.currentCharacter = "puppet";
+    state.modelLoadId += 1;
+    if (select) select.value = "puppet";
+    setRigMode("puppet");
+    setModelStatus("当前使用简易人偶");
+    return;
+  }
+
+  const character = BUILTIN_CHARACTERS[key];
+  if (!character) return;
+  state.currentCharacter = key;
+  if (select) select.value = key;
+  if (reloadButton) reloadButton.disabled = true;
+  setModelStatus(`正在加载${character.label}…`);
+  try {
+    const model = await loadGLB(character.url);
+    if (!model || state.currentCharacter !== key) return;
+    setRigMode("gltf");
+    setModelStatus(`已切换：${character.label}`);
+  } catch (error) {
+    console.error(error);
+    if (state.currentCharacter === key) {
+      setModelStatus(`人物加载失败：${error.message}`);
+      state.currentCharacter = "puppet";
+      if (select) select.value = "puppet";
+      setRigMode("puppet");
+    }
+  } finally {
+    if (reloadButton) reloadButton.disabled = false;
+  }
+}
+
+async function loadCustomModel(file) {
+  if (!file) return;
+  const select = document.getElementById("mirrorModelSelect");
+  let customOption = select?.querySelector('option[value="custom"]');
+  if (select && !customOption) {
+    customOption = document.createElement("option");
+    customOption.value = "custom";
+    select.append(customOption);
+  }
+  if (customOption) customOption.textContent = `我的模型：${file.name}`;
+
+  const previousCharacter = state.currentCharacter;
+  state.customFile = file;
+  state.currentCharacter = "custom";
+  if (select) select.value = "custom";
+  setModelStatus(`正在加载“${file.name}”…`);
+  const url = URL.createObjectURL(file);
+  try {
+    const model = await loadGLB(url);
+    if (!model || state.currentCharacter !== "custom") return;
+    setRigMode("gltf");
+    setModelStatus(`已加载你的模型：${file.name}`);
+  } catch (error) {
+    console.error(error);
+    if (state.currentCharacter === "custom") {
+      setModelStatus(`模型加载失败：${error.message}`);
+      state.currentCharacter = previousCharacter;
+      if (select) select.value = previousCharacter;
+      setRigMode(state.rigMode);
+    }
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 function disposeObject(object) {
@@ -300,6 +404,7 @@ async function startCamera() {
   if (!state.video) throw new Error("视频元素未初始化，请刷新页面重试。");
   state.video.srcObject = stream;
   await state.video.play();
+  state.video.classList.add("is-live");
   state.capturing = true;
   state.demo = false;
   setMirrorBadges();
@@ -324,6 +429,7 @@ function stopCamera() {
   if (state.video) {
     state.video.pause();
     state.video.srcObject = null;
+    state.video.classList.remove("is-live");
   }
   setMirrorBadges();
 }
@@ -441,6 +547,71 @@ function resizeRenderer() {
   }
 }
 
+function nativeFullscreenElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+
+function syncFullscreenUI() {
+  const active = Boolean(nativeFullscreenElement() || state.focusMode);
+  const button = document.getElementById("mirrorFullscreenButton");
+  const text = document.getElementById("mirrorFullscreenText");
+  if (button) {
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+  if (text) text.textContent = active ? "退出全屏" : "全屏";
+  window.requestAnimationFrame(() => resizeRenderer());
+}
+
+function setMirrorFocusMode(enabled) {
+  state.focusMode = Boolean(enabled);
+  document.body.classList.toggle("mirror-focus-mode", state.focusMode);
+  syncFullscreenUI();
+  window.setTimeout(() => resizeRenderer(), 80);
+}
+
+export async function enterMirrorFullscreen({ userInitiated = false } = {}) {
+  const workspace = document.getElementById("mirrorWorkspace");
+  if (!workspace) return false;
+  if (nativeFullscreenElement()) return true;
+
+  const request = workspace.requestFullscreen || workspace.webkitRequestFullscreen;
+  if (request) {
+    await request.call(workspace, { navigationUI: "hide" });
+    syncFullscreenUI();
+    return true;
+  }
+
+  // iPhone Safari 等不支持任意元素全屏的浏览器，使用页面内固定大屏。
+  if (userInitiated) {
+    setMirrorFocusMode(true);
+    return true;
+  }
+  throw new Error("当前浏览器不支持元素全屏");
+}
+
+async function exitMirrorFullscreen() {
+  if (nativeFullscreenElement()) {
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (exit) await exit.call(document);
+  }
+  if (state.focusMode) setMirrorFocusMode(false);
+  syncFullscreenUI();
+}
+
+async function toggleMirrorFullscreen() {
+  if (nativeFullscreenElement() || state.focusMode) {
+    await exitMirrorFullscreen();
+    return;
+  }
+  try {
+    await enterMirrorFullscreen({ userInitiated: true });
+  } catch (error) {
+    console.warn("Native fullscreen unavailable, using focus mode:", error);
+    setMirrorFocusMode(true);
+  }
+}
+
 function setupScene() {
   const canvas = document.getElementById("mirrorCanvas");
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -452,8 +623,8 @@ function setupScene() {
   state.scene = scene;
 
   const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 50);
-  camera.position.set(0, 0.5, 4.8);
-  camera.lookAt(0, 0.15, 0);
+  camera.position.set(0, 0.12, 6.2);
+  camera.lookAt(0, 0.08, 0);
   state.camera = camera;
 
   scene.add(new THREE.AmbientLight(0xffffff, 0.75));
@@ -465,7 +636,7 @@ function setupScene() {
   scene.add(fill);
 
   const grid = new THREE.GridHelper(10, 12, 0x8fdfbd, 0x2f6e5b);
-  grid.position.y = -1.95;
+  grid.position.y = -1.98;
   grid.material.transparent = true;
   grid.material.opacity = 0.35;
   scene.add(grid);
@@ -521,42 +692,23 @@ function wireEvents() {
   });
 
   modelSelect?.addEventListener("change", () => {
-    const mode = modelSelect.value;
-    if (mode === "gltf" && !state.gltfGroup) {
-      loadDefaultBtn.disabled = true;
-      setModelStatus("正在加载内置 3D 人物…");
-      loadGLB(DEFAULT_GLB_URL)
-        .then(() => {
-          setRigMode("gltf");
-          setModelStatus("已加载内置 3D 人物（可用 Blender 脚本重新生成）");
-        })
-        .catch((error) => {
-          console.error(error);
-          setModelStatus(`内置人物加载失败：${error.message}`);
-          modelSelect.value = "puppet";
-          setRigMode("puppet");
-        })
-        .finally(() => {
-          loadDefaultBtn.disabled = false;
-        });
-    } else {
-      setRigMode(mode);
+    const key = modelSelect.value;
+    if (key === "puppet") {
+      loadCharacter("puppet");
+    } else if (BUILTIN_CHARACTERS[key]) {
+      loadCharacter(key);
+    } else if (key === "custom" && state.customFile) {
+      loadCustomModel(state.customFile);
     }
   });
 
-  loadDefaultBtn?.addEventListener("click", async () => {
-    loadDefaultBtn.disabled = true;
-    setModelStatus("正在加载内置 3D 人物…");
-    try {
-      await loadGLB(DEFAULT_GLB_URL);
-      modelSelect.value = "gltf";
-      setRigMode("gltf");
-      setModelStatus("已加载内置 3D 人物（可用 Blender 脚本重新生成）");
-    } catch (error) {
-      console.error(error);
-      setModelStatus(`内置人物加载失败：${error.message}`);
-    } finally {
-      loadDefaultBtn.disabled = false;
+  loadDefaultBtn?.addEventListener("click", () => {
+    if (BUILTIN_CHARACTERS[state.currentCharacter]) {
+      loadCharacter(state.currentCharacter);
+    } else if (state.currentCharacter === "custom" && state.customFile) {
+      loadCustomModel(state.customFile);
+    } else {
+      uploadBtn?.click();
     }
   });
 
@@ -564,21 +716,24 @@ function wireEvents() {
 
   modelFile?.addEventListener("change", () => {
     const file = modelFile.files?.[0];
-    if (!file) return;
-    setModelStatus(`正在加载“${file.name}”…`);
-    const url = URL.createObjectURL(file);
-    loadGLB(url)
-      .then(() => {
-        URL.revokeObjectURL(url);
-        modelSelect.value = "gltf";
-        setRigMode("gltf");
-        setModelStatus(`已加载你的模型：${file.name}`);
-      })
-      .catch((error) => {
-        URL.revokeObjectURL(url);
-        console.error(error);
-        setModelStatus(`模型加载失败：${error.message}`);
-      });
+    if (file) loadCustomModel(file);
+    modelFile.value = "";
+  });
+
+  const fullscreenButton = document.getElementById("mirrorFullscreenButton");
+  fullscreenButton?.addEventListener("click", () => {
+    toggleMirrorFullscreen().catch((error) => {
+      console.error(error);
+      setModelStatus("全屏切换失败，可使用浏览器菜单中的全屏显示。");
+    });
+  });
+  document.addEventListener("fullscreenchange", syncFullscreenUI);
+  document.addEventListener("webkitfullscreenchange", syncFullscreenUI);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.focusMode) {
+      event.preventDefault();
+      setMirrorFocusMode(false);
+    }
   });
 
   resetBtn?.addEventListener("click", () => {
@@ -586,12 +741,23 @@ function wireEvents() {
     state.demo = false;
     if (state.gltfBones) {
       state.gltfBones.forEach((item) => {
-        item.localQuat = { x: 0, y: 0, z: 0, w: 1 };
+        if (!item.restPosition || !item.restQuaternion) return;
+        item.bone.position.copy(item.restPosition);
+        item.bone.quaternion.copy(item.restQuaternion);
+        item.position = {
+          x: item.restPosition.x,
+          y: item.restPosition.y,
+          z: item.restPosition.z,
+        };
+        item.localQuat = {
+          x: item.restQuaternion.x,
+          y: item.restQuaternion.y,
+          z: item.restQuaternion.z,
+          w: item.restQuaternion.w,
+        };
         item.worldQuat = { x: 0, y: 0, z: 0, w: 1 };
-        item.position = { x: 0, y: 0, z: 0 };
-        item.bone.quaternion.set(0, 0, 0, 1);
-        item.bone.position.set(0, 0, 0);
       });
+      state.scene.updateMatrixWorld(true);
     }
     setMirrorBadges();
   });
@@ -612,8 +778,10 @@ export function initMirror() {
   state.video = document.getElementById("mirrorVideo");
   setupScene();
   wireEvents();
-  state.active = true;
+  state.active = document.body.dataset.view === "mirror";
   state.renderRaf = requestAnimationFrame(renderLoop);
+  syncFullscreenUI();
+  loadCharacter("mint");
 }
 
 export function setMirrorActive(active) {
@@ -621,6 +789,11 @@ export function setMirrorActive(active) {
   if (!active) {
     stopCamera();
     state.demo = false;
+    if (state.focusMode) setMirrorFocusMode(false);
+    if (nativeFullscreenElement()) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (exit) Promise.resolve(exit.call(document)).catch(() => {});
+    }
     if (state.renderRaf) {
       cancelAnimationFrame(state.renderRaf);
       state.renderRaf = null;

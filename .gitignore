@@ -14,3 +14,5 @@ tools/
 .ai-memory/20261213/
 docs/screenshots/capture-mobile.png
 docs/screenshots/home-mobile-initial.png
+
+*.blend1
