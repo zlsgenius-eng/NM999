@@ -22,6 +22,7 @@
 - 示例报告、雷达图、骨骼叠加、关注标签和跟练计时已通过浏览器验证
 - 桌面 1440px 与移动 390px 截图与布局检查完成 -> `docs/screenshots/`
 - Web 纯函数测试通过（7 项 core + 5 项 mirror-math） -> `web/test/core.test.mjs`, `web/test/mirror-math.test.mjs`
+- 修复镜像页摄像头无法启动：初始化时未绑定 `#mirrorVideo`，导致 `srcObject` 空指针；现已绑定视频元素、补充分辨率降级与权限/占用/非安全上下文的中文错误提示，并用 Playwright 虚拟摄像头验证 1280×720 视频流与模型就绪
 - Uni-app 四页源码、API/存储/传感器/姿态提供者接口完成 -> `uniapp/`
 - Uni-app JS、JSON、Vue SFC 编译校验通过
 - 启动、验证、限制与真机待办已写入 -> `README.md`, `uniapp/README.md`

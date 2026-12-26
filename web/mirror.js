@@ -15,7 +15,7 @@ import {
   landmarksToWorld,
   mid,
   retargetBones,
-} from "./mirror-math.js";
+} from "./mirror-math.js?v=20261214e";
 
 const VISION_URL = new URL("./vendor/mediapipe/vision_bundle.mjs", import.meta.url).href;
 const WASM_URL = new URL("./vendor/mediapipe/wasm", import.meta.url).href;
@@ -253,25 +253,64 @@ async function ensureLandmarker() {
   return state.landmarker;
 }
 
+function cameraErrorMessage(error) {
+  const name = error?.name || "";
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    return "当前页面不能调用摄像头。请通过启动器打开 http://127.0.0.1:8000/#mirror，不要直接双击 index.html。";
+  }
+  if (["NotAllowedError", "PermissionDeniedError", "SecurityError"].includes(name)) {
+    return "摄像头权限未允许。请点击浏览器地址栏左侧的摄像头图标选择“允许”，再到 macOS“系统设置 → 隐私与安全性 → 摄像头”允许当前浏览器。";
+  }
+  if (["NotFoundError", "DevicesNotFoundError", "OverconstrainedError"].includes(name)) {
+    return "没有找到可用的摄像头，或摄像头不支持当前画面格式。请确认摄像头已连接，或关闭其他占用摄像头的软件后重试。";
+  }
+  if (["NotReadableError", "TrackStartError", "AbortError"].includes(name)) {
+    return "摄像头暂时无法启动，可能正被其他软件（会议、相机等）占用。请关闭那些软件后重试。";
+  }
+  return `摄像头打开失败（${name || "未知错误"}）：${error?.message || "请检查浏览器权限后重试。"}`;
+}
+
 async function startCamera() {
   if (state.capturing) return;
-  await ensureLandmarker();
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error("CAMERA_API_UNAVAILABLE");
+  }
   if (state.stream) state.stream.getTracks().forEach((t) => t.stop());
-  const stream = await navigator.mediaDevices.getUserMedia({
-    video: {
-      facingMode: "user",
-      width: { ideal: 1280 },
-      height: { ideal: 720 },
-    },
-    audio: false,
-  });
+
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: "user" },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
+      audio: false,
+    });
+  } catch (error) {
+    // 个别旧摄像头不支持理想分辨率时，用最低约束再试一次。
+    if (error?.name === "OverconstrainedError" || error?.name === "ConstraintNotSatisfiedError") {
+      stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    } else {
+      throw error;
+    }
+  }
+
   state.stream = stream;
+  if (!state.video) throw new Error("视频元素未初始化，请刷新页面重试。");
   state.video.srcObject = stream;
   await state.video.play();
   state.capturing = true;
   state.demo = false;
   setMirrorBadges();
-  startDetectLoop();
+
+  try {
+    await ensureLandmarker();
+    if (state.capturing) startDetectLoop();
+  } catch (error) {
+    console.error("Mirror pose model failed after camera opened:", error);
+    setModelStatus("摄像头已打开，但动作识别模型加载失败；请刷新页面重试。");
+  }
 }
 
 function stopCamera() {
@@ -371,6 +410,10 @@ function setMirrorBadges() {
       cameraBadge.dataset.state = "idle";
     }
   }
+  const startButton = document.getElementById("mirrorStartButton");
+  if (startButton) {
+    startButton.textContent = state.capturing ? "关闭摄像头" : "用摄像头开始";
+  }
   const poseHint = document.getElementById("mirrorPoseHint");
   if (poseHint) {
     if (state.capturing) {
@@ -455,7 +498,13 @@ function wireEvents() {
       await startCamera();
     } catch (error) {
       console.error("Mirror camera failed:", error);
-      setModelStatus("无法打开摄像头：请确认浏览器已允许摄像头权限，或改用“演示动作”。");
+      if (state.stream) {
+        state.stream.getTracks().forEach((track) => track.stop());
+        state.stream = null;
+      }
+      state.capturing = false;
+      setModelStatus(cameraErrorMessage(error));
+      setMirrorBadges();
     } finally {
       startBtn.disabled = false;
     }
@@ -560,6 +609,7 @@ function wireEvents() {
 }
 
 export function initMirror() {
+  state.video = document.getElementById("mirrorVideo");
   setupScene();
   wireEvents();
   state.active = true;
