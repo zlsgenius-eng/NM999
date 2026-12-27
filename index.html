@@ -9,7 +9,7 @@
   <script type="importmap">
     { "imports": { "three": "./web/vendor/three/three.module.min.js" } }
   </script>
-  <link rel="stylesheet" href="./web/styles.css?v=20261226a">
+  <link rel="stylesheet" href="./web/styles.css?v=20261226b">
   <title>Align 体态评估</title>
 </head>
 <body>
@@ -537,6 +537,21 @@
             <label class="mirror-toggle"><input id="mirrorDepthToggle" type="checkbox" checked> 前后深度</label>
             <label class="mirror-toggle"><input id="mirrorMirrorToggle" type="checkbox" checked> 镜像（照镜子）</label>
           </div>
+          <div class="mirror-zoom-row">
+            <div class="mirror-zoom-heading">
+              <label for="mirrorZoomRange">3D 画面远近</label>
+              <output id="mirrorZoomValue" for="mirrorZoomRange">100%</output>
+            </div>
+            <div class="mirror-zoom-slider">
+              <span aria-hidden="true">近</span>
+              <input id="mirrorZoomRange" type="range" min="5.0" max="7.2" step="0.05" value="5.6" aria-describedby="mirrorZoomHint">
+              <span aria-hidden="true">远</span>
+            </div>
+            <div class="mirror-zoom-footer">
+              <small id="mirrorZoomHint">往左放大，太近时可能裁掉脚或头顶。</small>
+              <button id="mirrorZoomResetButton" type="button">恢复默认</button>
+            </div>
+          </div>
           <div class="mirror-model-row">
             <label for="mirrorModelSelect">人物模型</label>
             <select id="mirrorModelSelect">
@@ -602,6 +617,6 @@
     <p class="fine-print">若使用相册照片，请选择机位稳定、无遮挡、未经裁切的正面全身照片。照片仅用于本次分析，不在服务端持久化。</p>
   </dialog>
 
-  <script type="module" src="./web/app.js?v=20261226a"></script>
+  <script type="module" src="./web/app.js?v=20261226b"></script>
 </body>
 </html>

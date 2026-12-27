@@ -40,6 +40,11 @@ const BUILTIN_CHARACTERS = {
 };
 
 const UP = new THREE.Vector3(0, 1, 0);
+const CAMERA_DISTANCE_DEFAULT = 5.6;
+const CAMERA_DISTANCE_MIN = 5.0;
+const CAMERA_DISTANCE_MAX = 7.2;
+const CAMERA_TARGET_Y = 0.06;
+const CAMERA_ZOOM_STORAGE_KEY = "align.mirror.cameraDistance.v1";
 
 // 简易人偶的“骨骼段”：a/b 是 MediaPipe 下标或派生点名字
 const SEGMENTS = [
@@ -105,6 +110,7 @@ const state = {
   customFile: null,
   modelLoadId: 0,
   focusMode: false,
+  cameraDistance: CAMERA_DISTANCE_DEFAULT,
 };
 
 function resolveRef(ref, points, derived) {
@@ -612,6 +618,49 @@ async function toggleMirrorFullscreen() {
   }
 }
 
+function setCameraDistance(distance, { persist = true } = {}) {
+  const parsed = Number.parseFloat(distance);
+  if (!Number.isFinite(parsed)) return;
+  state.cameraDistance = Math.min(
+    CAMERA_DISTANCE_MAX,
+    Math.max(CAMERA_DISTANCE_MIN, parsed),
+  );
+  if (state.camera) {
+    state.camera.position.set(0, 0.12, state.cameraDistance);
+    state.camera.lookAt(0, CAMERA_TARGET_Y, 0);
+    state.camera.updateProjectionMatrix();
+  }
+  const range = document.getElementById("mirrorZoomRange");
+  const output = document.getElementById("mirrorZoomValue");
+  if (range) {
+    range.value = String(state.cameraDistance);
+    range.setAttribute(
+      "aria-valuetext",
+      `人物大小约 ${Math.round((CAMERA_DISTANCE_DEFAULT / state.cameraDistance) * 100)}%`,
+    );
+  }
+  if (output) {
+    output.textContent = `${Math.round((CAMERA_DISTANCE_DEFAULT / state.cameraDistance) * 100)}%`;
+  }
+  if (persist) {
+    try {
+      localStorage.setItem(CAMERA_ZOOM_STORAGE_KEY, String(state.cameraDistance));
+    } catch {
+      // 隐私模式或禁用本地存储时，仅保留本次页面内调整。
+    }
+  }
+}
+
+function readSavedCameraDistance() {
+  try {
+    const saved = Number.parseFloat(localStorage.getItem(CAMERA_ZOOM_STORAGE_KEY));
+    if (Number.isFinite(saved)) return saved;
+  } catch {
+    // 忽略不可用的本地存储。
+  }
+  return CAMERA_DISTANCE_DEFAULT;
+}
+
 function setupScene() {
   const canvas = document.getElementById("mirrorCanvas");
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -623,9 +672,8 @@ function setupScene() {
   state.scene = scene;
 
   const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 50);
-  camera.position.set(0, 0.12, 6.2);
-  camera.lookAt(0, 0.08, 0);
   state.camera = camera;
+  setCameraDistance(readSavedCameraDistance(), { persist: false });
 
   scene.add(new THREE.AmbientLight(0xffffff, 0.75));
   const key = new THREE.DirectionalLight(0xffffff, 1.4);
@@ -658,6 +706,15 @@ function wireEvents() {
   const uploadBtn = document.getElementById("mirrorUploadButton");
   const resetBtn = document.getElementById("mirrorResetButton");
   const modelStatusText = document.getElementById("mirrorModelStatusText");
+  const zoomRange = document.getElementById("mirrorZoomRange");
+  const zoomResetButton = document.getElementById("mirrorZoomResetButton");
+
+  zoomRange?.addEventListener("input", () => {
+    setCameraDistance(zoomRange.value);
+  });
+  zoomResetButton?.addEventListener("click", () => {
+    setCameraDistance(CAMERA_DISTANCE_DEFAULT);
+  });
 
   startBtn?.addEventListener("click", async () => {
     if (state.capturing) {

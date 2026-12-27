@@ -1397,6 +1397,67 @@ h1, h2, h3 { font-family: var(--font-display); }
   cursor: pointer;
 }
 .mirror-toggle input { accent-color: var(--pine-2); }
+.mirror-zoom-row {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+}
+.mirror-zoom-heading,
+.mirror-zoom-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.mirror-zoom-heading label {
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 700;
+}
+.mirror-zoom-heading output {
+  min-width: 42px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  color: var(--pine-2);
+  background: var(--mint-soft);
+  font-size: 10px;
+  font-weight: 800;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.mirror-zoom-slider {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 700;
+}
+.mirror-zoom-slider input {
+  width: 100%;
+  accent-color: var(--pine-2);
+  cursor: pointer;
+}
+.mirror-zoom-footer small {
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.5;
+}
+.mirror-zoom-footer button {
+  flex: none;
+  padding: 3px 0;
+  border: 0;
+  color: var(--pine-2);
+  background: transparent;
+  cursor: pointer;
+  font-size: 9px;
+  font-weight: 750;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .mirror-model-row {
   display: grid;
   gap: 8px;
