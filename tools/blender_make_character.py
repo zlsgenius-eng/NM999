@@ -17,6 +17,9 @@
   hips spine neck head
   shoulder_l elbow_l wrist_l hand_l   shoulder_r elbow_r wrist_r hand_r
   hip_l knee_l ankle_l foot_l         hip_r knee_r ankle_r foot_r
+
+头部另带 6 个通用表情形态键（Shape Keys）：
+  eyeBlinkLeft eyeBlinkRight jawOpen mouthSmileLeft mouthSmileRight browInnerUp
 """
 import math
 import sys
@@ -179,6 +182,19 @@ class CharacterBuilder:
         self.parts.append(obj)
         return obj
 
+    def tag_expression(self, obj, shape_name, predicate=None):
+        """把顶点加入与形态键同名的顶点组，合并网格后仍可按组找到它们。"""
+        if obj.type != "MESH":
+            return obj
+        group = obj.vertex_groups.get(shape_name) or obj.vertex_groups.new(name=shape_name)
+        indices = []
+        for index, vertex in enumerate(obj.data.vertices):
+            if predicate is None or predicate(vertex, obj):
+                indices.append(index)
+        if indices:
+            group.add(indices, 1.0, "REPLACE")
+        return obj
+
     def sphere(self, name, location, scale, bone, role="body", segments=24):
         bpy.ops.mesh.primitive_uv_sphere_add(
             segments=segments, ring_count=16, radius=1.0, location=to_blender(location),
@@ -322,13 +338,20 @@ class CharacterBuilder:
             self.box("FaceScreen", (0, 1.60, 0.263), (0.45, 0.31, 0.026), "head",
                      role="accent", bevel=0.055)
             for sign in (-1, 1):
-                self.box(f"RobotEye_{sign}", (sign * 0.115, 1.62, 0.282),
-                         (0.075, 0.095, 0.018), "head", role="glow", bevel=0.025)
+                side = "Left" if sign < 0 else "Right"
+                eye = self.box(f"RobotEye_{sign}", (sign * 0.115, 1.62, 0.282),
+                              (0.075, 0.095, 0.018), "head", role="glow", bevel=0.025)
+                self.tag_expression(eye, f"eyeBlink{side}")
+                brow = self.box(f"RobotBrow_{sign}", (sign * 0.115, 1.735, 0.284),
+                                (0.13, 0.018, 0.018), "head", role="glow", bevel=0.007)
+                self.tag_expression(brow, "browInnerUp")
                 self.sphere(f"Ear_{sign}", (sign * 0.315, 1.60, 0),
                             (0.045, 0.10, 0.10), "head", role="joint", segments=20)
             for index in range(3):
-                self.box(f"MouthGrille_{index}", (0, 1.49 - index * 0.035, 0.283),
-                         (0.19 - index * 0.025, 0.012, 0.012), "head", role="belly", bevel=0.004)
+                grille = self.box(f"MouthGrille_{index}", (0, 1.49 - index * 0.035, 0.283),
+                                  (0.19 - index * 0.025, 0.012, 0.012), "head",
+                                  role="belly", bevel=0.004)
+                self.tag_smile_sides(grille)
             self.cylinder_between("AntennaStem", (0, 1.86, 0), (0, 2.04, 0), 0.022, "head")
             self.sphere("AntennaLight", (0, 2.08, 0), (0.065, 0.065, 0.065),
                         "head", role="glow", segments=20)
@@ -337,17 +360,38 @@ class CharacterBuilder:
         else:
             self.sphere("Head", (0, 1.59, 0.01), (0.305, 0.315, 0.275), "head", role="skin")
             for sign in (-1, 1):
-                self.sphere(f"EyeWhite_{sign}", (sign * 0.112, 1.62, 0.251),
-                            (0.071, 0.088, 0.026), "head", role="belly", segments=20)
-                self.sphere(f"Pupil_{sign}", (sign * 0.112, 1.611, 0.275),
-                            (0.032, 0.047, 0.014), "head", role="accent", segments=20)
-                self.sphere(f"EyeGlint_{sign}", (sign * 0.101, 1.631, 0.287),
-                            (0.010, 0.013, 0.006), "head", role="belly", segments=16)
+                side = "Left" if sign < 0 else "Right"
+                eye_parts = [
+                    self.sphere(f"EyeWhite_{sign}", (sign * 0.112, 1.62, 0.251),
+                                (0.071, 0.088, 0.026), "head", role="belly", segments=20),
+                    self.sphere(f"Pupil_{sign}", (sign * 0.112, 1.611, 0.275),
+                                (0.032, 0.047, 0.014), "head", role="accent", segments=20),
+                    self.sphere(f"EyeGlint_{sign}", (sign * 0.101, 1.631, 0.287),
+                                (0.010, 0.013, 0.006), "head", role="belly", segments=16),
+                ]
+                for eye in eye_parts:
+                    self.tag_expression(eye, f"eyeBlink{side}")
+                brow = self.tube(f"Brow_{sign}", [
+                    (sign * 0.055, 1.735, 0.263),
+                    (sign * 0.112, 1.752, 0.269),
+                    (sign * 0.172, 1.738, 0.258),
+                ], 0.009, "head", role="accent")
+                self.tag_expression(brow, "browInnerUp")
             self.sphere("Nose", (0, 1.555, 0.286), (0.032, 0.035, 0.027),
                         "head", role="body", segments=16)
-            self.tube("Smile", [(-0.075, 1.505, 0.273), (-0.035, 1.482, 0.284),
-                                (0, 1.476, 0.287), (0.035, 1.482, 0.284),
-                                (0.075, 1.505, 0.273)], 0.010, "head", role="accent")
+            smile = self.tube("Smile", [(-0.075, 1.505, 0.273), (-0.035, 1.482, 0.284),
+                                        (0, 1.476, 0.287), (0.035, 1.482, 0.284),
+                                        (0.075, 1.505, 0.273)], 0.010, "head", role="accent")
+            self.tag_smile_sides(smile)
+
+        # 张嘴时放大的深色口腔。basis 中是一条很扁的缝，不会破坏默认外观。
+        if s["robot"]:
+            mouth = self.box("MouthOpen", (0, 1.455, 0.292), (0.11, 0.010, 0.010),
+                             "head", role="accent", bevel=0.004)
+        else:
+            mouth = self.sphere("MouthOpen", (0, 1.474, 0.286), (0.052, 0.008, 0.006),
+                                "head", role="accent", segments=20)
+        self.tag_expression(mouth, "jawOpen")
 
         if s.get("hair"):
             self.sphere("HairTop", (0, 1.79, -0.025), (0.31, 0.16, 0.28),
@@ -385,6 +429,17 @@ class CharacterBuilder:
                         "hips", role="belly", segments=20)
 
         return self.parts
+
+    def tag_smile_sides(self, obj):
+        # Blender 中 X 是左右方向；以对象世界坐标的 X 正负区分两侧嘴角。
+        self.tag_expression(
+            obj, "mouthSmileLeft",
+            lambda vertex, item: (item.matrix_world @ vertex.co).x < 0,
+        )
+        self.tag_expression(
+            obj, "mouthSmileRight",
+            lambda vertex, item: (item.matrix_world @ vertex.co).x >= 0,
+        )
 
     def cylinder_between(self, name, start, end, radius, bone, role="joint"):
         start_v, end_v = Vector(to_blender(start)), Vector(to_blender(end))
@@ -424,10 +479,73 @@ def export_character(key, arm_obj, mesh_obj):
         use_selection=True,
         export_apply=False,
         export_animations=False,
+        export_morph=True,
+        export_morph_normal=False,
     )
     print(f"[align-mirror] GLB: {glb_path}")
     bpy.ops.wm.save_as_mainfile(filepath=str(blend_path))
     print(f"[align-mirror] BLEND: {blend_path}")
+
+
+EXPRESSION_SHAPES = [
+    "eyeBlinkLeft",
+    "eyeBlinkRight",
+    "jawOpen",
+    "mouthSmileLeft",
+    "mouthSmileRight",
+    "browInnerUp",
+]
+
+
+def add_expression_shape_keys(mesh_obj):
+    """按标记顶点生成轻量表情形态键，导出为 glTF Morph Targets。"""
+    select_only(mesh_obj)
+    mesh = mesh_obj.data
+    base = [vertex.co.copy() for vertex in mesh.vertices]
+    mesh_obj.shape_key_add(name="Basis", from_mix=False)
+
+    for shape_name in EXPRESSION_SHAPES:
+        group = mesh_obj.vertex_groups.get(shape_name)
+        entries = []
+        if group:
+            for index, vertex in enumerate(mesh.vertices):
+                for vertex_group in vertex.groups:
+                    if vertex_group.group == group.index and vertex_group.weight > 0:
+                        entries.append((index, vertex_group.weight))
+                        break
+
+        key = mesh_obj.shape_key_add(name=shape_name, from_mix=False)
+        for index, coordinate in enumerate(base):
+            key.data[index].co = coordinate.copy()
+        if not entries:
+            print(f"[align-mirror] warning: {shape_name} has no tagged vertices")
+            continue
+
+        total_weight = sum(weight for _index, weight in entries)
+        center = sum((base[index] * weight for index, weight in entries), Vector()) / total_weight
+        for index, weight in entries:
+            coordinate = base[index].copy()
+            if shape_name.startswith("eyeBlink"):
+                # Blender 的 Z 是上下方向；把眼睛向中心压扁，形成闭眼。
+                coordinate.z = center.z + (coordinate.z - center.z) * (1.0 - 0.9 * weight)
+                coordinate.y -= 0.004 * weight
+            elif shape_name == "jawOpen":
+                coordinate.z = center.z + (coordinate.z - center.z) * (1.0 + 5.0 * weight)
+                coordinate.x = center.x + (coordinate.x - center.x) * (1.0 + 0.18 * weight)
+                coordinate.y -= 0.006 * weight
+            elif shape_name.startswith("mouthSmile"):
+                corner = min(1.0, abs(coordinate.x) / 0.075)
+                coordinate.z += 0.038 * corner * weight
+                coordinate.y -= 0.007 * corner * weight
+                coordinate.x += (1.0 if coordinate.x >= 0 else -1.0) * 0.006 * corner * weight
+            elif shape_name == "browInnerUp":
+                coordinate.z += 0.038 * weight
+                coordinate.y -= 0.003 * weight
+            key.data[index].co = coordinate
+        key.value = 0.0
+
+    mesh_obj.active_shape_key_index = 0
+    mesh.update()
 
 
 def generate(key):
@@ -449,6 +567,7 @@ def generate(key):
     bpy.ops.object.join()
     mesh_obj = bpy.context.object
     mesh_obj.name = f"{key}_CartoonBody"
+    add_expression_shape_keys(mesh_obj)
 
     modifier = mesh_obj.modifiers.new("Armature", "ARMATURE")
     modifier.object = arm_obj

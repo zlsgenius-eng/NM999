@@ -1,6 +1,6 @@
 ## Handoff Checkpoint
 
-**更新时间**: 2026-12-26（3D 卡通角色与全屏版本）
+**更新时间**: 2026-12-27（上半身动作与表情同步版本）
 **当前目标**: 交付 AI 智能体态识别系统全栈原型
 **当前阶段**: 可运行原型已交付；真实移动端模型与真机验证待接入
 **完成度**: 原型主线约 90%
@@ -31,6 +31,12 @@
 - 新增 4 项 GLB 资产测试，校验 20 根必需骨骼、多材质、单蒙皮及 Y 轴站立朝向；Web 测试总数 16 项通过
 - Playwright 已验证四款模型加载、演示动作驱动腕/踝/头、原生全屏、无 Fullscreen API 时的手机大屏降级、390px 移动布局无横向溢出及零页面异常
 - 根据用户反馈将 3D 默认相机距离从 6.2 拉近到 5.6（默认人物大小 100%），目标高度调为 0.06，保证薄荷/橘猫/机器人全身仍基本完整入镜；新增“3D 画面远近”滑块（5.0～7.2，112%～78%）、百分比显示、恢复默认和 localStorage 记忆，Playwright 验证调整、刷新持久化与重置
+- 3D 镜像新增“上半身 / 全身”识别范围，默认上半身并记忆选择；上半身自动构图到头部与躯干，髋膝踝低置信度时生成稳定虚拟髋部、锁定下肢 rest，不再因缺腿关键点中断；头、肩、双臂继续跟随，单侧手臂遮挡时保留有效点
+- 新增本地人脸表情模型 `web/vendor/models/face_landmarker.task` 与 `web/mirror-face.js`，映射 `eyeBlinkLeft/Right`、`jawOpen`、`mouthSmileLeft/Right`、`browInnerUp`，隔帧检测并 EMA 平滑/衰减；人脸影像不上传
+- 四款 Blender 角色均重新生成并加入同名 6 个 Shape Keys / glTF Morph Targets；简易人偶也增加可眨眼和缩放的嘴部；自定义 GLB 若含 ARKit 等同名表情目标可直接复用，没有时明确提示
+- 新增 `getMirrorRuntimeSnapshot()` 只读诊断接口，用于自动化验证表情权重确实写入 Morph Targets；Playwright 验证演示微笑/眨眼、四款模型各 6 通道、虚拟摄像头下 Pose/Face 模型均就绪、模式与缩放、全屏、390px 移动布局零溢出且无 pageerror
+- Web 测试增至 21 项（新增表情归一化/平滑与上半身缺失下肢/单臂遮挡测试，GLB 测试增加 Morph Targets 断言）；后端 30 项和 Uni-app 语法检查保持通过
+- 用户最新要求“调用火山或者豆包进行样图创作，然后用 Blender 建模生成”：已打开豆包 AI 创作并提交小白熊角色提示词，但页面跳转 `doubao.com/chat/?from_logout=1`，当前 Chrome 豆包为未登录状态；环境变量中也没有 ARK/VOLC/DOUBAO API Key。AI 样图和对应新模型尚未生成，下一步需用户登录豆包或提供火山方舟授权后继续
 - Uni-app 四页源码、API/存储/传感器/姿态提供者接口完成 -> `uniapp/`
 - Uni-app JS、JSON、Vue SFC 编译校验通过
 - 启动、验证、限制与真机待办已写入 -> `README.md`, `uniapp/README.md`
@@ -41,6 +47,8 @@
 - 六项参考范围仍需专业人员逐条核准。
 - 训练动作参照图、云端账户、历史同步和 PDF 导出不在本轮范围。
 - 3D 镜像尚未用真实摄像头做真人同步演示（自动化环境无摄像头）；建议用户按说明书用 `Start_3D_Mirror.command` 实际体验。
+- 真人眨眼、微笑、张嘴的识别效果尚未经本人摄像头确认；自动化只验证了模型加载、视频流、检测循环和 Morph Targets 写入。
+- 豆包/火山样图创作被登录或 API 授权阻塞；不要把尚未实际生成的样图或模型说成已完成。
 - 侧面六项指标、`posture_rules.json` 等 PRD V1.1 内容仍未实现。
 
 ### 关键决策
@@ -53,7 +61,7 @@
 - **首读文件**: `Plan/1_AI_posture_system_plan.md`
 - **启动命令**: `cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000`
 - **验证命令**: `./install.sh`；或分别运行 `cd backend && .venv/bin/python -m pytest tests -q`、`cd web && npm test`、`cd uniapp && npm run test:syntax`
-- **验证路径**: 后端 pytest（30）→ HTTP TestClient → Web Node 测试（16）→ Vue/JS 语法校验 → 浏览器桌面/移动 DOM、控制台遥测与远程命令确认；镜像页用 Playwright 验证零报错、角色切换、动作驱动和全屏
+- **验证路径**: 后端 pytest（30）→ HTTP TestClient → Web Node 测试（21）→ Vue/JS 语法校验 → 浏览器桌面/移动 DOM、控制台遥测与远程命令确认；镜像页用 Playwright 验证零报错、四款模型表情通道、虚拟摄像头 Pose/Face 就绪、动作驱动、模式切换和全屏
 
 ### GitHub 同步规则
 - 远端：`origin` → `https://github.com/zlsgenius-eng/NM999.git`
@@ -63,4 +71,4 @@
 - 当前工作区已配置为同一仓库，可直接提交和推送。
 
 ### 阻塞项
-- 无代码级外部阻塞；移动端真实姿态模型、审核后的参考范围和真机验证必须由设备与专业人员完成。
+- 外部待授权：豆包网页需用户登录，或配置火山方舟/豆包绘图 API Key 后才能继续 AI 样图创作。其余代码无阻塞；移动端真实姿态模型、审核后的参考范围和真机验证必须由设备与专业人员完成。

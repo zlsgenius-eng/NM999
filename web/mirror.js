@@ -9,33 +9,41 @@ import { GLTFLoader } from "./vendor/three/GLTFLoader.js";
 import {
   GLTF_RIG_DEFS,
   JOINT,
-  average,
+  LOWER_BONE_NAMES,
+  assessUpperBody,
   demoDanceLandmarks,
   derivePoints,
+  isUsablePoint,
   landmarksToWorld,
-  mid,
   retargetBones,
-} from "./mirror-math.js?v=20261214e";
+} from "./mirror-math.js?v=20261227a";
+import {
+  EXPRESSION_KEYS,
+  hasVisibleExpression,
+  normalizeExpressionCategories,
+  smoothExpressionWeights,
+} from "./mirror-face.js?v=20261227a";
 
 const VISION_URL = new URL("./vendor/mediapipe/vision_bundle.mjs", import.meta.url).href;
 const WASM_URL = new URL("./vendor/mediapipe/wasm", import.meta.url).href;
 const MODEL_URL = new URL("./vendor/models/pose_landmarker_lite.task", import.meta.url).href;
+const FACE_MODEL_URL = new URL("./vendor/models/face_landmarker.task", import.meta.url).href;
 const BUILTIN_CHARACTERS = {
   mint: {
     label: "薄荷卡通小人",
-    url: new URL("./vendor/models/character_mint.glb?v=20261226a", import.meta.url).href,
+    url: new URL("./vendor/models/character_mint.glb?v=20261227a", import.meta.url).href,
   },
   cat: {
     label: "橘猫卡通人物",
-    url: new URL("./vendor/models/character_cat.glb?v=20261226a", import.meta.url).href,
+    url: new URL("./vendor/models/character_cat.glb?v=20261227a", import.meta.url).href,
   },
   robot: {
     label: "机器人",
-    url: new URL("./vendor/models/character_robot.glb?v=20261226a", import.meta.url).href,
+    url: new URL("./vendor/models/character_robot.glb?v=20261227a", import.meta.url).href,
   },
   align: {
     label: "经典方块人物",
-    url: new URL("./vendor/models/align_character.glb?v=20261226a", import.meta.url).href,
+    url: new URL("./vendor/models/align_character.glb?v=20261227a", import.meta.url).href,
   },
 };
 
@@ -44,7 +52,10 @@ const CAMERA_DISTANCE_DEFAULT = 5.6;
 const CAMERA_DISTANCE_MIN = 5.0;
 const CAMERA_DISTANCE_MAX = 7.2;
 const CAMERA_TARGET_Y = 0.06;
+const CAMERA_UPPER_TARGET_Y = 0.88;
+const CAMERA_UPPER_DISTANCE_FACTOR = 0.64;
 const CAMERA_ZOOM_STORAGE_KEY = "align.mirror.cameraDistance.v1";
+const TRACKING_MODE_STORAGE_KEY = "align.mirror.trackingMode.v1";
 
 // 简易人偶的“骨骼段”：a/b 是 MediaPipe 下标或派生点名字
 const SEGMENTS = [
@@ -86,11 +97,23 @@ const state = {
   capturing: false,
   demo: false,
   detecting: false,
+  visionModule: null,
+  vision: null,
+  visionPromise: null,
   landmarker: null,
   landmarkerPromise: null,
+  faceLandmarker: null,
+  faceLandmarkerPromise: null,
+  faceEnabled: true,
   video: null,
   stream: null,
   latestLandmarks: null,
+  latestFaceTargets: null,
+  expressionWeights: Object.fromEntries(EXPRESSION_KEYS.map((key) => [key, 0])),
+  expressionTargets: [],
+  puppetFace: null,
+  faceFrame: 0,
+  faceErrorCount: 0,
   renderer: null,
   scene: null,
   camera: null,
@@ -111,10 +134,16 @@ const state = {
   modelLoadId: 0,
   focusMode: false,
   cameraDistance: CAMERA_DISTANCE_DEFAULT,
+  trackingMode: "upper",
+  lastGuidanceKey: "",
+  lastExpressionHintAt: 0,
 };
 
 function resolveRef(ref, points, derived) {
-  if (typeof ref === "number") return points[ref] || null;
+  if (typeof ref === "number") {
+    const point = points[ref] || null;
+    return isUsablePoint(point) ? point : null;
+  }
   if (typeof ref === "string") return derived[ref] || null;
   return null;
 }
@@ -145,6 +174,23 @@ function buildPuppet() {
     mesh: makeSphere(def.radius, "#baf3d6"),
   }));
   for (const joint of joints) group.add(joint.mesh);
+
+  // 简易人偶也有一套基础表情；GLB 模型则使用 Blender/ARKit Morph Targets。
+  const head = joints.find((joint) => joint.def.ref === "head");
+  if (head) {
+    const eyeMaterial = new THREE.MeshStandardMaterial({ color: 0x173f35, roughness: 0.55 });
+    const mouthMaterial = new THREE.MeshStandardMaterial({ color: 0x7a352d, roughness: 0.65 });
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.026, 12, 8), eyeMaterial);
+    const eyeR = eyeL.clone();
+    eyeL.position.set(-0.073, 0.045, 0.194);
+    eyeR.position.set(0.073, 0.045, 0.194);
+    const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 10), mouthMaterial);
+    mouth.position.set(0, -0.075, 0.19);
+    mouth.scale.set(1.05, 0.24, 0.16);
+    head.mesh.add(eyeL, eyeR, mouth);
+    state.puppetFace = { eyeL, eyeR, mouth };
+  }
+
   state.puppet = group;
   state.puppetSegments = segments;
   state.puppetJoints = joints;
@@ -176,10 +222,108 @@ function updatePuppet(points) {
 function applyGltfPose(points) {
   if (!state.gltfBones) return;
   const derived = derivePoints(points);
-  retargetBones(state.gltfBones, points, derived);
+  retargetBones(state.gltfBones, points, derived, {
+    upperBodyOnly: state.trackingMode === "upper",
+  });
   for (const item of state.gltfBones) {
     item.bone.quaternion.set(item.localQuat.x, item.localQuat.y, item.localQuat.z, item.localQuat.w);
     item.bone.position.set(item.position.x, item.position.y, item.position.z);
+  }
+}
+
+function collectExpressionTargets(model) {
+  const targets = [];
+  model.traverse((object) => {
+    if (!object.isMesh || !object.morphTargetDictionary || !object.morphTargetInfluences) return;
+    const dictionary = object.morphTargetDictionary;
+    const normalized = new Map(Object.keys(dictionary).map((name) => [name.toLowerCase(), name]));
+    const mapping = {};
+    for (const key of EXPRESSION_KEYS) {
+      const candidates = [key, key.replace("Left", "_L").replace("Right", "_R")];
+      if (key.startsWith("mouthSmile")) candidates.push("mouthSmile", "smile");
+      for (const candidate of candidates) {
+        const actual = dictionary[candidate] !== undefined
+          ? candidate
+          : normalized.get(candidate.toLowerCase());
+        if (actual !== undefined) {
+          mapping[key] = dictionary[actual];
+          break;
+        }
+      }
+    }
+    if (Object.keys(mapping).length) targets.push({ mesh: object, mapping });
+  });
+  state.expressionTargets = targets;
+}
+
+function applyExpressionWeights() {
+  const weights = state.expressionWeights;
+  for (const target of state.expressionTargets) {
+    const influences = target.mesh.morphTargetInfluences;
+    for (const [key, index] of Object.entries(target.mapping)) {
+      if (influences[index] !== undefined) influences[index] = weights[key] || 0;
+    }
+  }
+  const face = state.puppetFace;
+  if (face) {
+    const blinkL = weights.eyeBlinkLeft || 0;
+    const blinkR = weights.eyeBlinkRight || 0;
+    face.eyeL.scale.y = Math.max(0.08, 1 - blinkL * 0.94);
+    face.eyeR.scale.y = Math.max(0.08, 1 - blinkR * 0.94);
+    const jaw = weights.jawOpen || 0;
+    const smile = Math.max(weights.mouthSmileLeft || 0, weights.mouthSmileRight || 0);
+    face.mouth.scale.set(1.05 + smile * 0.65, 0.24 + jaw * 1.6, 0.16);
+    face.mouth.position.y = -0.075 - jaw * 0.025;
+  }
+}
+
+function demoExpressionTargets(now) {
+  const t = now / 1000;
+  const blinkPhase = t % 3.7;
+  const blink = blinkPhase > 3.5 ? Math.sin(((blinkPhase - 3.5) / 0.2) * Math.PI) : 0;
+  return {
+    eyeBlinkLeft: blink,
+    eyeBlinkRight: blink,
+    jawOpen: 0.08 + Math.max(0, Math.sin(t * 1.6)) * 0.12,
+    mouthSmileLeft: 0.48,
+    mouthSmileRight: 0.48,
+    browInnerUp: 0,
+  };
+}
+
+function setExpressionStatus(text, tone = "") {
+  const el = document.getElementById("mirrorExpressionStatus");
+  if (!el) return;
+  el.textContent = text;
+  el.dataset.tone = tone;
+}
+
+function restoreLowerBodyRest() {
+  if (!state.gltfBones) return;
+  for (const item of state.gltfBones) {
+    if (!LOWER_BONE_NAMES.has(item.name) || !item.restPosition || !item.restQuaternion) continue;
+    item.bone.position.copy(item.restPosition);
+    item.bone.quaternion.copy(item.restQuaternion);
+    item.position = {
+      x: item.restPosition.x,
+      y: item.restPosition.y,
+      z: item.restPosition.z,
+    };
+    item.localQuat = {
+      x: item.restQuaternion.x,
+      y: item.restQuaternion.y,
+      z: item.restQuaternion.z,
+      w: item.restQuaternion.w,
+    };
+  }
+}
+
+function setPuppetLowerBodyVisible(visible) {
+  for (const segment of state.puppetSegments) {
+    if (/^(thigh|shin|foot)/.test(segment.def.key)) segment.mesh.visible = visible;
+  }
+  for (const joint of state.puppetJoints) {
+    if (/^(knee|ankle)/.test(joint.def.key)) joint.mesh.visible = visible;
   }
 }
 
@@ -201,9 +345,18 @@ async function loadGLB(source) {
     bone: byName[def.name] || null,
     restPosition: byName[def.name] ? byName[def.name].position.clone() : null,
     restQuaternion: byName[def.name] ? byName[def.name].quaternion.clone() : null,
-    localQuat: { x: 0, y: 0, z: 0, w: 1 },
+    localQuat: byName[def.name] ? {
+      x: byName[def.name].quaternion.x,
+      y: byName[def.name].quaternion.y,
+      z: byName[def.name].quaternion.z,
+      w: byName[def.name].quaternion.w,
+    } : { x: 0, y: 0, z: 0, w: 1 },
     worldQuat: { x: 0, y: 0, z: 0, w: 1 },
-    position: { x: 0, y: 0, z: 0 },
+    position: byName[def.name] ? {
+      x: byName[def.name].position.x,
+      y: byName[def.name].position.y,
+      z: byName[def.name].position.z,
+    } : { x: 0, y: 0, z: 0 },
   }));
 
   const missing = bones.filter((item) => !item.bone);
@@ -231,7 +384,14 @@ async function loadGLB(source) {
   for (const item of bones) byItem[item.name] = item;
   for (const item of bones) item.parent = item.parentName ? byItem[item.parentName] : null;
   state.gltfBones = bones;
+  collectExpressionTargets(model);
   state.scene.updateMatrixWorld(true);
+  if (state.rigMode === "gltf" || state.currentCharacter !== "puppet") {
+    const supported = state.expressionTargets.some((target) => Object.keys(target.mapping).length >= 3);
+    setExpressionStatus(supported
+      ? "人物表情已就绪：可同步眨眼、微笑和张嘴"
+      : "该模型没有表情变形；身体动作仍可同步");
+  }
   return model;
 }
 
@@ -244,6 +404,7 @@ async function loadCharacter(key) {
     if (select) select.value = "puppet";
     setRigMode("puppet");
     setModelStatus("当前使用简易人偶");
+    setExpressionStatus("简易人偶支持眨眼、微笑和张嘴");
     return;
   }
 
@@ -293,6 +454,10 @@ async function loadCustomModel(file) {
     if (!model || state.currentCharacter !== "custom") return;
     setRigMode("gltf");
     setModelStatus(`已加载你的模型：${file.name}`);
+    const supported = state.expressionTargets.some((target) => Object.keys(target.mapping).length >= 3);
+    setExpressionStatus(supported
+      ? "已识别模型表情变形，可同步眨眼、微笑和张嘴"
+      : "该模型没有通用表情变形；身体动作仍可同步");
   } catch (error) {
     console.error(error);
     if (state.currentCharacter === "custom") {
@@ -328,8 +493,7 @@ async function ensureLandmarker() {
   state.modelStatus = "loading";
   setModelStatus("正在加载动作识别模型…");
   state.landmarkerPromise = (async () => {
-    const visionModule = await import(VISION_URL);
-    const vision = await visionModule.FilesetResolver.forVisionTasks(WASM_URL);
+    const { visionModule, vision } = await ensureVisionFileset();
     const create = async (delegate) => visionModule.PoseLandmarker.createFromOptions(vision, {
       baseOptions: { modelAssetPath: MODEL_URL, delegate },
       runningMode: "VIDEO",
@@ -361,6 +525,64 @@ async function ensureLandmarker() {
     state.landmarkerPromise = null;
   }
   return state.landmarker;
+}
+
+async function ensureVisionFileset() {
+  if (state.visionModule && state.vision) {
+    return { visionModule: state.visionModule, vision: state.vision };
+  }
+  if (!state.visionPromise) {
+    state.visionPromise = (async () => {
+      const visionModule = await import(VISION_URL);
+      const vision = await visionModule.FilesetResolver.forVisionTasks(WASM_URL);
+      state.visionModule = visionModule;
+      state.vision = vision;
+      return { visionModule, vision };
+    })();
+  }
+  try {
+    return await state.visionPromise;
+  } finally {
+    state.visionPromise = null;
+  }
+}
+
+async function ensureFaceLandmarker() {
+  if (state.faceLandmarker) return state.faceLandmarker;
+  if (state.faceLandmarkerPromise) return state.faceLandmarkerPromise;
+  setExpressionStatus("正在加载人脸表情识别…");
+  state.faceLandmarkerPromise = (async () => {
+    const { visionModule, vision } = await ensureVisionFileset();
+    const create = async (delegate) => visionModule.FaceLandmarker.createFromOptions(vision, {
+      baseOptions: { modelAssetPath: FACE_MODEL_URL, delegate },
+      runningMode: "VIDEO",
+      numFaces: 1,
+      outputFaceBlendshapes: true,
+      outputFacialTransformationMatrixes: false,
+      minFaceDetectionConfidence: 0.5,
+      minFacePresenceConfidence: 0.5,
+      minTrackingConfidence: 0.5,
+    });
+    let landmarker;
+    try {
+      landmarker = await create("GPU");
+    } catch (gpuError) {
+      console.warn("Face GPU inference unavailable, falling back to CPU.", gpuError);
+      landmarker = await create("CPU");
+    }
+    state.faceLandmarker = landmarker;
+    state.faceErrorCount = 0;
+    setExpressionStatus("表情识别已开启：面对镜头眨眼、微笑或张嘴");
+    return landmarker;
+  })();
+  try {
+    return await state.faceLandmarkerPromise;
+  } catch (error) {
+    setExpressionStatus("表情模型加载失败；身体动作仍可使用", "warn");
+    throw error;
+  } finally {
+    state.faceLandmarkerPromise = null;
+  }
 }
 
 function cameraErrorMessage(error) {
@@ -418,6 +640,11 @@ async function startCamera() {
   try {
     await ensureLandmarker();
     if (state.capturing) startDetectLoop();
+    if (state.faceEnabled) {
+      ensureFaceLandmarker().catch((error) => {
+        console.warn("Mirror face model failed after camera opened:", error);
+      });
+    }
   } catch (error) {
     console.error("Mirror pose model failed after camera opened:", error);
     setModelStatus("摄像头已打开，但动作识别模型加载失败；请刷新页面重试。");
@@ -426,6 +653,8 @@ async function startCamera() {
 
 function stopCamera() {
   state.capturing = false;
+  state.latestFaceTargets = null;
+  state.faceFrame = 0;
   if (state.detectTimer) {
     clearTimeout(state.detectTimer);
     state.detectTimer = null;
@@ -447,9 +676,39 @@ function startDetectLoop() {
     if (!state.detecting) {
       state.detecting = true;
       try {
-        const results = await state.landmarker.detectForVideo(state.video, performance.now());
-        if (state.capturing) {
+        if (state.video.readyState >= 2 && state.video.videoWidth > 0) {
+          const now = performance.now();
+          const results = await state.landmarker.detectForVideo(state.video, now);
+          if (state.capturing) {
           state.latestLandmarks = results.landmarks && results.landmarks[0] ? results.landmarks[0] : null;
+            if (state.trackingMode === "upper") {
+              state.upperBodyReadiness = state.latestLandmarks
+                ? assessUpperBody(state.latestLandmarks)
+                : null;
+            }
+          }
+
+          state.faceFrame += 1;
+          if (
+            state.capturing && state.faceEnabled && state.faceLandmarker
+            && state.faceFrame % 2 === 0
+          ) {
+            try {
+              const faceResults = await state.faceLandmarker.detectForVideo(state.video, performance.now());
+              const categories = faceResults.faceBlendshapes?.[0]?.categories || [];
+              state.latestFaceTargets = categories.length
+                ? normalizeExpressionCategories(categories)
+                : null;
+              state.faceErrorCount = 0;
+            } catch (faceError) {
+              state.latestFaceTargets = null;
+              state.faceErrorCount += 1;
+              if (state.faceErrorCount === 3) {
+                console.warn("Mirror face detection failed:", faceError);
+                setExpressionStatus("暂时没看清人脸，请正对光线充足的镜头", "warn");
+              }
+            }
+          }
         }
       } catch (error) {
         console.warn("Mirror detect failed:", error);
@@ -487,8 +746,49 @@ function renderLoop() {
     if (state.rigMode === "gltf") applyGltfPose(points);
     else updatePuppet(points);
   }
+  const expressionTarget = state.demo
+    ? demoExpressionTargets(performance.now())
+    : (state.faceEnabled ? state.latestFaceTargets : null);
+  state.expressionWeights = smoothExpressionWeights(
+    state.expressionWeights,
+    expressionTarget || {},
+    state.demo ? 0.22 : 0.38,
+  );
+  applyExpressionWeights();
+  updateCaptureGuidance();
   state.renderer.render(state.scene, state.camera);
   updateFps();
+}
+
+function updateCaptureGuidance() {
+  const now = performance.now();
+  if (now - state.lastExpressionHintAt < 900) return;
+  state.lastExpressionHintAt = now;
+  if (state.capturing && state.trackingMode === "upper") {
+    const hint = document.getElementById("mirrorPoseHint");
+    const readiness = state.upperBodyReadiness;
+    if (hint) {
+      if (!readiness || !readiness.ready) {
+        hint.textContent = "请靠近一些，让脸、肩膀和上半身进入画面；腰部以下不用入镜。";
+      } else if (!readiness.leftArm && !readiness.rightArm) {
+        hint.textContent = "已识别头部和肩膀。把双手、手肘也放进画面，手臂就能跟着动。";
+      } else {
+        hint.textContent = "上半身和手臂已识别。面对镜头眨眼、微笑或张嘴，人偶会同步表情。";
+      }
+    }
+  }
+  if (!state.capturing || !state.faceEnabled || !state.faceLandmarker) return;
+  if (!state.latestFaceTargets) {
+    if (state.trackingMode === "upper") {
+      setExpressionStatus("请把脸完整放入画面，光线均匀时更容易识别");
+    }
+    return;
+  }
+  if (hasVisibleExpression(state.expressionWeights)) {
+    setExpressionStatus("已捕捉表情：眨眼、微笑或张嘴正在同步", "live");
+  } else {
+    setExpressionStatus("人脸已识别，可以眨眼、微笑或张嘴", "live");
+  }
 }
 
 function updateFps() {
@@ -529,11 +829,15 @@ function setMirrorBadges() {
   const poseHint = document.getElementById("mirrorPoseHint");
   if (poseHint) {
     if (state.capturing) {
-      poseHint.textContent = "请站到画面中，做你想让 3D 人物跟着做的动作";
+      poseHint.textContent = state.trackingMode === "upper"
+        ? "请靠近镜头，让脸、肩膀和双手进入画面；腰部以下不用入镜。"
+        : "请站到画面中，做你想让 3D 人物跟着做的动作";
     } else if (state.demo) {
       poseHint.textContent = "正在演示：跳舞、踏步、跳动。点击“用摄像头”切换到真人同步。";
     } else {
-      poseHint.textContent = "点击“用摄像头开始”捕捉你的动作，或先看“演示动作”。";
+      poseHint.textContent = state.trackingMode === "upper"
+        ? "上半身模式：点击“用摄像头开始”，让脸、肩膀和双手入镜；也可以先看演示。"
+        : "点击“用摄像头开始”捕捉你的动作，或先看“演示动作”。";
     }
   }
 }
@@ -626,8 +930,11 @@ function setCameraDistance(distance, { persist = true } = {}) {
     Math.max(CAMERA_DISTANCE_MIN, parsed),
   );
   if (state.camera) {
-    state.camera.position.set(0, 0.12, state.cameraDistance);
-    state.camera.lookAt(0, CAMERA_TARGET_Y, 0);
+    const upper = state.trackingMode === "upper";
+    const targetY = upper ? CAMERA_UPPER_TARGET_Y : CAMERA_TARGET_Y;
+    const distance = state.cameraDistance * (upper ? CAMERA_UPPER_DISTANCE_FACTOR : 1);
+    state.camera.position.set(0, targetY + 0.06, distance);
+    state.camera.lookAt(0, targetY, 0);
     state.camera.updateProjectionMatrix();
   }
   const range = document.getElementById("mirrorZoomRange");
@@ -641,6 +948,12 @@ function setCameraDistance(distance, { persist = true } = {}) {
   }
   if (output) {
     output.textContent = `${Math.round((CAMERA_DISTANCE_DEFAULT / state.cameraDistance) * 100)}%`;
+  }
+  const zoomHint = document.getElementById("mirrorZoomHint");
+  if (zoomHint) {
+    zoomHint.textContent = state.trackingMode === "upper"
+      ? "上半身模式已自动拉近；往左更大，往右稍远，腰部以下无需入镜。"
+      : "往左放大，太近时可能裁掉脚或头顶。";
   }
   if (persist) {
     try {
@@ -659,6 +972,40 @@ function readSavedCameraDistance() {
     // 忽略不可用的本地存储。
   }
   return CAMERA_DISTANCE_DEFAULT;
+}
+
+function readSavedTrackingMode() {
+  try {
+    const saved = localStorage.getItem(TRACKING_MODE_STORAGE_KEY);
+    if (saved === "full" || saved === "upper") return saved;
+  } catch {
+    // 忽略不可用的本地存储。
+  }
+  return "upper";
+}
+
+function applyTrackingMode(mode, { persist = true } = {}) {
+  state.trackingMode = mode === "full" ? "full" : "upper";
+  const select = document.getElementById("mirrorTrackingMode");
+  if (select) select.value = state.trackingMode;
+  setCameraDistance(state.cameraDistance, { persist: false });
+  restoreLowerBodyRest();
+  setPuppetLowerBodyVisible(state.trackingMode === "full");
+  state.upperBodyReadiness = null;
+  const poseHint = document.getElementById("mirrorPoseHint");
+  if (poseHint && !state.capturing && !state.demo) {
+    poseHint.textContent = state.trackingMode === "upper"
+      ? "上半身模式：站近一点，让脸、肩膀和双手入镜；不用拍到脚。"
+      : "全身模式：请让头、肩、髋、膝和脚尽量完整入镜。";
+  }
+  if (persist) {
+    try {
+      localStorage.setItem(TRACKING_MODE_STORAGE_KEY, state.trackingMode);
+    } catch {
+      // 忽略不可用的本地存储。
+    }
+  }
+  window.requestAnimationFrame(() => resizeRenderer());
 }
 
 function setupScene() {
@@ -708,6 +1055,8 @@ function wireEvents() {
   const modelStatusText = document.getElementById("mirrorModelStatusText");
   const zoomRange = document.getElementById("mirrorZoomRange");
   const zoomResetButton = document.getElementById("mirrorZoomResetButton");
+  const trackingModeSelect = document.getElementById("mirrorTrackingMode");
+  const faceToggle = document.getElementById("mirrorFaceToggle");
 
   zoomRange?.addEventListener("input", () => {
     setCameraDistance(zoomRange.value);
@@ -746,6 +1095,23 @@ function wireEvents() {
   });
   mirrorToggle?.addEventListener("change", () => {
     state.worldOpts.mirror = mirrorToggle.checked;
+  });
+  trackingModeSelect?.addEventListener("change", () => {
+    applyTrackingMode(trackingModeSelect.value);
+  });
+  faceToggle?.addEventListener("change", () => {
+    state.faceEnabled = faceToggle.checked;
+    if (!state.faceEnabled) {
+      state.latestFaceTargets = null;
+      setExpressionStatus("表情同步已关闭；身体动作仍会继续");
+    } else {
+      setExpressionStatus("表情同步已开启");
+      if (state.capturing) {
+        ensureFaceLandmarker().catch((error) => {
+          console.warn("Mirror face model failed:", error);
+        });
+      }
+    }
   });
 
   modelSelect?.addEventListener("change", () => {
@@ -795,7 +1161,11 @@ function wireEvents() {
 
   resetBtn?.addEventListener("click", () => {
     state.latestLandmarks = null;
+    state.latestFaceTargets = null;
     state.demo = false;
+    state.expressionWeights = Object.fromEntries(EXPRESSION_KEYS.map((key) => [key, 0]));
+    applyExpressionWeights();
+    restoreLowerBodyRest();
     if (state.gltfBones) {
       state.gltfBones.forEach((item) => {
         if (!item.restPosition || !item.restQuaternion) return;
@@ -835,6 +1205,9 @@ export function initMirror() {
   state.video = document.getElementById("mirrorVideo");
   setupScene();
   wireEvents();
+  const faceToggle = document.getElementById("mirrorFaceToggle");
+  state.faceEnabled = faceToggle ? faceToggle.checked : true;
+  applyTrackingMode(readSavedTrackingMode(), { persist: false });
   state.active = document.body.dataset.view === "mirror";
   state.renderRaf = requestAnimationFrame(renderLoop);
   syncFullscreenUI();
@@ -859,4 +1232,27 @@ export function setMirrorActive(active) {
     state.renderRaf = requestAnimationFrame(renderLoop);
   }
   resizeRenderer();
+}
+
+// 只读运行状态，便于本机自动化验证和排查“表情有没有真正驱动模型”。
+export function getMirrorRuntimeSnapshot() {
+  return {
+    trackingMode: state.trackingMode,
+    capturing: state.capturing,
+    demo: state.demo,
+    faceReady: Boolean(state.faceLandmarker),
+    poseReady: Boolean(state.landmarker),
+    landmarks: state.latestLandmarks?.length || 0,
+    upperBodyReadiness: state.upperBodyReadiness,
+    expressionWeights: { ...state.expressionWeights },
+    expressionMeshes: state.expressionTargets.length,
+    expressionMappings: state.expressionTargets.map((target) => ({
+      mesh: target.mesh.name,
+      channels: Object.keys(target.mapping).length,
+      influences: Object.fromEntries(Object.entries(target.mapping).map(([key, index]) => [
+        key,
+        target.mesh.morphTargetInfluences[index],
+      ])),
+    })),
+  };
 }

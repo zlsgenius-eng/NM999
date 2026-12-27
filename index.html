@@ -9,7 +9,7 @@
   <script type="importmap">
     { "imports": { "three": "./web/vendor/three/three.module.min.js" } }
   </script>
-  <link rel="stylesheet" href="./web/styles.css?v=20261226b">
+  <link rel="stylesheet" href="./web/styles.css?v=20261227a">
   <title>Align 体态评估</title>
 </head>
 <body>
@@ -503,7 +503,7 @@
         <div>
           <p class="eyebrow">3D MOTION MIRROR</p>
           <h1 id="mirrorTitle">3D 动作镜像</h1>
-          <p>摄像头捕捉你的动作，页面里的 3D 人物实时同步：跳舞、踏步、跳高、蹲下、踢腿都可以。也可以加载用 Blender 制作的 3D 人物。</p>
+          <p>摄像头捕捉你的动作，页面里的 3D 人物实时同步。上半身模式无需拍到脚，还能同步眨眼、微笑和张嘴；全身模式可以跳舞、跳动、蹲下和踢腿。</p>
         </div>
         <span id="mirrorCameraBadge" class="soft-badge" data-state="idle">等待开始</span>
       </div>
@@ -537,6 +537,20 @@
             <label class="mirror-toggle"><input id="mirrorDepthToggle" type="checkbox" checked> 前后深度</label>
             <label class="mirror-toggle"><input id="mirrorMirrorToggle" type="checkbox" checked> 镜像（照镜子）</label>
           </div>
+          <div class="mirror-capture-row">
+            <label for="mirrorTrackingMode">
+              <span>识别范围</span>
+              <select id="mirrorTrackingMode">
+                <option value="upper" selected>上半身：头、手臂和表情</option>
+                <option value="full">全身：跳舞、蹲跳和踢腿</option>
+              </select>
+            </label>
+            <label class="mirror-face-toggle">
+              <input id="mirrorFaceToggle" type="checkbox" checked>
+              <span>同步人脸表情</span>
+            </label>
+          </div>
+          <p id="mirrorExpressionStatus" class="mirror-expression-status" data-tone="">表情识别在本机运行，人脸影像不会上传。</p>
           <div class="mirror-zoom-row">
             <div class="mirror-zoom-heading">
               <label for="mirrorZoomRange">3D 画面远近</label>
@@ -617,6 +631,6 @@
     <p class="fine-print">若使用相册照片，请选择机位稳定、无遮挡、未经裁切的正面全身照片。照片仅用于本次分析，不在服务端持久化。</p>
   </dialog>
 
-  <script type="module" src="./web/app.js?v=20261226b"></script>
+  <script type="module" src="./web/app.js?v=20261227a"></script>
 </body>
 </html>

@@ -1,0 +1,60 @@
+// 人脸表情分类名归一化与平滑。纯函数，便于 Node 单元测试。
+
+export const EXPRESSION_KEYS = [
+  "eyeBlinkLeft",
+  "eyeBlinkRight",
+  "jawOpen",
+  "mouthSmileLeft",
+  "mouthSmileRight",
+  "browInnerUp",
+];
+
+const ALIASES = {
+  eyeBlinkLeft: ["eyeBlinkLeft", "eyeBlink_L", "blinkLeft"],
+  eyeBlinkRight: ["eyeBlinkRight", "eyeBlink_R", "blinkRight"],
+  jawOpen: ["jawOpen", "mouthOpen"],
+  mouthSmileLeft: ["mouthSmileLeft", "mouthSmile_L", "smileLeft", "mouthSmile"],
+  mouthSmileRight: ["mouthSmileRight", "mouthSmile_R", "smileRight", "mouthSmile"],
+  browInnerUp: ["browInnerUp", "browInnerUp_L", "browsUp"],
+};
+
+function categoryName(category) {
+  return category?.categoryName || category?.displayName || category?.name || "";
+}
+
+export function normalizeExpressionCategories(categories = []) {
+  const scores = new Map();
+  for (const category of categories) {
+    const name = categoryName(category);
+    const score = Number(category?.score);
+    if (name && Number.isFinite(score)) scores.set(name, Math.min(1, Math.max(0, score)));
+  }
+
+  const target = Object.fromEntries(EXPRESSION_KEYS.map((key) => [key, 0]));
+  for (const key of EXPRESSION_KEYS) {
+    for (const alias of ALIASES[key]) {
+      if (scores.has(alias)) {
+        target[key] = scores.get(alias);
+        break;
+      }
+    }
+  }
+  return target;
+}
+
+export function smoothExpressionWeights(current = {}, target = {}, alpha = 0.38) {
+  const amount = Math.min(1, Math.max(0.05, alpha));
+  const next = {};
+  for (const key of EXPRESSION_KEYS) {
+    const previous = Number(current[key]) || 0;
+    const goal = Number(target[key]) || 0;
+    next[key] = previous + (goal - previous) * amount;
+    if (next[key] < 0.002) next[key] = 0;
+    if (next[key] > 0.998) next[key] = 1;
+  }
+  return next;
+}
+
+export function hasVisibleExpression(weights = {}) {
+  return EXPRESSION_KEYS.some((key) => (Number(weights[key]) || 0) >= 0.18);
+}

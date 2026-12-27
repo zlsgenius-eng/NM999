@@ -18,6 +18,15 @@ const MODELS = [
   "align_character.glb",
 ];
 
+const REQUIRED_EXPRESSIONS = [
+  "eyeBlinkLeft",
+  "eyeBlinkRight",
+  "jawOpen",
+  "mouthSmileLeft",
+  "mouthSmileRight",
+  "browInnerUp",
+];
+
 function readGlbJson(filename) {
   const path = fileURLToPath(new URL(`../vendor/models/${filename}`, import.meta.url));
   const buffer = readFileSync(path);
@@ -29,7 +38,7 @@ function readGlbJson(filename) {
 }
 
 for (const filename of MODELS) {
-  test(`${filename} 包含完整骨骼、材质和站立朝向`, () => {
+test(`${filename} 包含完整骨骼、表情变形、材质和站立朝向`, () => {
     const gltf = readGlbJson(filename);
     assert.ok(gltf.meshes?.length > 0, "至少有一个网格");
     assert.ok(gltf.materials?.length >= 3, "卡通角色应保留多个材质");
@@ -40,6 +49,11 @@ for (const filename of MODELS) {
       assert.ok(jointNames.includes(bone), `缺少骨骼 ${bone}`);
     }
     assert.equal(jointNames.length, REQUIRED_BONES.length, "不应缺少或多出映射骨骼");
+
+    const targetNames = gltf.meshes.flatMap((mesh) => mesh.extras?.targetNames || []);
+    for (const expression of REQUIRED_EXPRESSIONS) {
+      assert.ok(targetNames.includes(expression), `缺少表情形态键 ${expression}`);
+    }
 
     let minY = Infinity;
     let maxY = -Infinity;

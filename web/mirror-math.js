@@ -40,6 +40,19 @@ export const JOINT = {
   RIGHT_FOOT: 32,
 };
 
+export const MIN_POINT_VISIBILITY = 0.5;
+export const LOWER_BODY_JOINTS = [23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
+export const LOWER_BONE_NAMES = new Set([
+  "hip_l", "knee_l", "ankle_l", "foot_l",
+  "hip_r", "knee_r", "ankle_r", "foot_r",
+]);
+
+export function isUsablePoint(point, minVisibility = MIN_POINT_VISIBILITY) {
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
+  if (point.visibility === undefined || point.visibility === null) return true;
+  return Number.isFinite(point.visibility) && point.visibility >= minVisibility;
+}
+
 // MediaPipe 33 点 → 世界坐标（镜像后），返回 {x,y,z} 数组
 export function landmarksToWorld(landmarks, opts = {}) {
   const scale = opts.scale ?? 4;
@@ -49,17 +62,29 @@ export function landmarksToWorld(landmarks, opts = {}) {
   const useDepth = opts.useDepth !== false;
   const mirror = opts.mirror !== false;
   return landmarks.map((lm) => {
+    if (!lm || !Number.isFinite(lm.x) || !Number.isFinite(lm.y)) return null;
     const x = (mirror ? 1 - lm.x : lm.x) - 0.5;
     return {
       x: x * scaleX,
       y: (0.5 - lm.y) * scaleY,
       z: (useDepth ? (lm.z ?? 0) : 0) * scaleZ,
+      visibility: lm.visibility,
+      presence: lm.presence,
     };
   });
 }
 
 export function mid(a, b) {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 };
+}
+
+function safeMid(a, b) {
+  if (a && b) return mid(a, b);
+  return a || b || null;
+}
+
+function horizontalDistance(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
 export function average(list) {
@@ -170,19 +195,62 @@ export function quatApply(q, v) {
 
 const IDENTITY_QUAT = { x: 0, y: 0, z: 0, w: 1 };
 
-// 从 33 点世界坐标推导合成参考点
-export function derivePoints(points) {
+// 从 33 点世界坐标推导合成参考点。低置信度点不参与计算；
+// 上半身模式看不到髋部时，用肩宽和躯干长度构造稳定的虚拟髋部，避免下肢污染上半身。
+export function derivePoints(points, opts = {}) {
+  const minVisibility = opts.minVisibility ?? MIN_POINT_VISIBILITY;
+  const usable = (index) => {
+    const point = points[index];
+    return isUsablePoint(point, minVisibility) ? point : null;
+  };
+
+  const leftShoulder = usable(JOINT.LEFT_SHOULDER);
+  const rightShoulder = usable(JOINT.RIGHT_SHOULDER);
+  const leftHip = usable(JOINT.LEFT_HIP);
+  const rightHip = usable(JOINT.RIGHT_HIP);
+  const leftEar = usable(JOINT.LEFT_EAR);
+  const rightEar = usable(JOINT.RIGHT_EAR);
+  const nose = usable(JOINT.NOSE);
+  const shoulderMid = safeMid(leftShoulder, rightShoulder) || { x: 0, y: 0.72, z: 0 };
+
+  let hipMid = safeMid(leftHip, rightHip);
+  if (!hipMid) {
+    const shoulderWidth = leftShoulder && rightShoulder
+      ? horizontalDistance(leftShoulder, rightShoulder)
+      : 0.64;
+    const torsoLength = Math.min(1.12, Math.max(0.72, shoulderWidth * 1.45));
+    hipMid = { x: shoulderMid.x, y: shoulderMid.y - torsoLength, z: shoulderMid.z };
+  }
+
+  let head = safeMid(leftEar, rightEar);
+  if (!head && nose) head = add(nose, { x: 0, y: 0.18, z: -0.02 });
+  if (!head) head = add(shoulderMid, { x: 0, y: 0.58, z: 0 });
+
+  const handTip = (wristIndex, fingerIndices) => {
+    const wrist = usable(wristIndex);
+    if (!wrist) return null;
+    const fingers = fingerIndices.map(usable).filter(Boolean);
+    if (fingers.length) return average(fingers);
+    return add(wrist, { x: 0, y: -0.12, z: 0 });
+  };
+
   return {
-    hipMid: mid(points[JOINT.LEFT_HIP], points[JOINT.RIGHT_HIP]),
-    shoulderMid: mid(points[JOINT.LEFT_SHOULDER], points[JOINT.RIGHT_SHOULDER]),
-    head: mid(points[JOINT.LEFT_EAR], points[JOINT.RIGHT_EAR]),
-    nose: points[JOINT.NOSE],
-    handTipL: average([points[JOINT.LEFT_PINKY], points[JOINT.LEFT_INDEX], points[JOINT.LEFT_THUMB]]),
-    handTipR: average([points[JOINT.RIGHT_PINKY], points[JOINT.RIGHT_INDEX], points[JOINT.RIGHT_THUMB]]),
-    footL: points[JOINT.LEFT_FOOT],
-    footR: points[JOINT.RIGHT_FOOT],
-    headTop: add(mid(points[JOINT.LEFT_EAR], points[JOINT.RIGHT_EAR]), { x: 0, y: 0.2, z: 0 }),
-    headTopUp: add(mid(points[JOINT.LEFT_EAR], points[JOINT.RIGHT_EAR]), { x: 0, y: 0.42, z: 0 }),
+    hipMid,
+    shoulderMid,
+    head,
+    nose,
+    leftShoulder,
+    rightShoulder,
+    leftElbow: usable(JOINT.LEFT_ELBOW),
+    rightElbow: usable(JOINT.RIGHT_ELBOW),
+    leftWrist: usable(JOINT.LEFT_WRIST),
+    rightWrist: usable(JOINT.RIGHT_WRIST),
+    handTipL: handTip(JOINT.LEFT_WRIST, [JOINT.LEFT_PINKY, JOINT.LEFT_INDEX, JOINT.LEFT_THUMB]),
+    handTipR: handTip(JOINT.RIGHT_WRIST, [JOINT.RIGHT_PINKY, JOINT.RIGHT_INDEX, JOINT.RIGHT_THUMB]),
+    footL: usable(JOINT.LEFT_FOOT),
+    footR: usable(JOINT.RIGHT_FOOT),
+    headTop: add(head, { x: 0, y: 0.2, z: 0 }),
+    headTopUp: add(head, { x: 0, y: 0.42, z: 0 }),
   };
 }
 
@@ -210,8 +278,11 @@ export const GLTF_RIG_DEFS = [
   { name: "foot_r", parent: "ankle_r", head: JOINT.RIGHT_FOOT, tail: null },
 ];
 
-function resolveRef(ref, points, derived) {
-  if (typeof ref === "number") return points[ref] || null;
+function resolveRef(ref, points, derived, minVisibility = MIN_POINT_VISIBILITY) {
+  if (typeof ref === "number") {
+    const point = points[ref] || null;
+    return isUsablePoint(point, minVisibility) ? point : null;
+  }
   if (typeof ref === "string") return derived[ref] || null;
   return null;
 }
@@ -219,19 +290,38 @@ function resolveRef(ref, points, derived) {
 // 把 33 点世界坐标重定向到骨骼（父先子后顺序处理）。
 // bones 每一项：{ name, parent, head, tail, localQuat, worldQuat, position }
 // 返回时写入 item.localQuat / item.worldQuat / item.position（position 为父空间局部坐标）。
-export function retargetBones(bones, points, derived = null) {
-  const d = derived || derivePoints(points);
+export function retargetBones(bones, points, derived = null, opts = {}) {
+  const d = derived || derivePoints(points, opts);
+  const upperBodyOnly = Boolean(opts.upperBodyOnly);
+  const minVisibility = opts.minVisibility ?? MIN_POINT_VISIBILITY;
   for (const item of bones) {
     const parentWorldQuat = item.parent ? item.parent.worldQuat : IDENTITY_QUAT;
     const parentWorldPos = item.parent ? item.parent.worldPos : { x: 0, y: 0, z: 0 };
-    const head = resolveRef(item.head, points, d);
-    const tail = resolveRef(item.tail, points, d);
+    if (upperBodyOnly && LOWER_BONE_NAMES.has(item.name)) {
+      if (item.restPosition && item.restQuaternion) {
+        item.position = {
+          x: item.restPosition.x,
+          y: item.restPosition.y,
+          z: item.restPosition.z,
+        };
+        item.localQuat = {
+          x: item.restQuaternion.x,
+          y: item.restQuaternion.y,
+          z: item.restQuaternion.z,
+          w: item.restQuaternion.w,
+        };
+        item.worldQuat = quatMultiply(parentWorldQuat, item.localQuat);
+      }
+      continue;
+    }
+    const head = resolveRef(item.head, points, d, minVisibility);
+    const tail = resolveRef(item.tail, points, d, minVisibility);
     let worldDir = null;
     if (head && tail) {
       const diff = sub(tail, head);
       if (lengthSq(diff) > 1e-8) worldDir = normalize(diff);
     }
-    if (head) {
+    if (head && (!item.parent || item.parent.worldPos)) {
       item.worldPos = { ...head };
       item.position = item.parent
         ? quatApply(quatConjugate(parentWorldQuat), sub(head, parentWorldPos))
@@ -241,13 +331,33 @@ export function retargetBones(bones, points, derived = null) {
       const localDir = quatApply(quatConjugate(parentWorldQuat), worldDir);
       const localQuat = quatFromUnitVectors(UP, localDir);
       item.localQuat = localQuat;
-      item.worldQuat = quatMultiply(parentWorldQuat, localQuat);
-    } else {
-      item.localQuat = IDENTITY_QUAT;
-      item.worldQuat = parentWorldQuat;
     }
+    item.worldQuat = quatMultiply(parentWorldQuat, item.localQuat || IDENTITY_QUAT);
   }
   return bones;
+}
+
+// 上半身拍摄提示：只要求头部和肩至少可用，手臂可用性单独反馈，不阻断画面。
+export function assessUpperBody(landmarks, minVisibility = MIN_POINT_VISIBILITY) {
+  const usable = (index) => isUsablePoint(landmarks?.[index], minVisibility);
+  const head = usable(JOINT.NOSE) || usable(JOINT.LEFT_EAR) || usable(JOINT.RIGHT_EAR);
+  const leftShoulder = usable(JOINT.LEFT_SHOULDER);
+  const rightShoulder = usable(JOINT.RIGHT_SHOULDER);
+  const shoulders = leftShoulder || rightShoulder;
+  const leftArm = leftShoulder && usable(JOINT.LEFT_ELBOW) && usable(JOINT.LEFT_WRIST);
+  const rightArm = rightShoulder && usable(JOINT.RIGHT_ELBOW) && usable(JOINT.RIGHT_WRIST);
+  const missing = [];
+  if (!head) missing.push("头部");
+  if (!shoulders) missing.push("肩膀");
+  if (!leftArm && !rightArm) missing.push("手臂");
+  return {
+    ready: head && shoulders,
+    head,
+    shoulders,
+    leftArm,
+    rightArm,
+    missing,
+  };
 }
 
 // 由骨骼树重建各骨骼世界位置（用于测试/校验）
