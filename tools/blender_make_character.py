@@ -8,6 +8,8 @@
   ... --python tools/blender_make_character.py -- --only mint
 
 生成角色：
+  boy    蓝上衣深色长裤的卡通男孩
+  girl   粉上衣紫色裙子的卡通女孩
   mint   薄荷卡通小人
   cat    橘猫卡通人物
   robot  机器人
@@ -56,9 +58,29 @@ ARMATURE = [
 ]
 
 STYLES = {
+    "boy": {
+        "label": "彩色运动装男孩", "body": "#2F80ED", "belly": "#A9E7FF",
+        "accent": "#3B2A22", "joint": "#79B8FF", "skin": "#F0C39E",
+        "hair": True, "hair_color": "#3B2A22", "iris_color": "#1F9D72",
+        "pants": "#243B6B", "shoe": "#FFB703", "sole": "#F8F7F2",
+        "square": False, "robot": False, "cat": False,
+        "human": True, "outfit": "boy", "bare_arms": True,
+        "hairstyle": "short",
+    },
+    "girl": {
+        "label": "彩色卡通女孩", "body": "#FF6F91", "belly": "#FFD6E4",
+        "accent": "#4A2C2A", "joint": "#FFA6BC", "skin": "#F6D0B4",
+        "hair": True, "hair_color": "#6A3D2B", "iris_color": "#2C9BB3",
+        "skirt": "#7B61FF", "shoe": "#FFD166", "sole": "#FFF8F0",
+        "cheek": "#FF9AA8", "hair_tie": "#FFD166",
+        "square": False, "robot": False, "cat": False,
+        "human": True, "outfit": "girl", "bare_arms": True,
+        "hairstyle": "long", "lashes": True,
+    },
     "mint": {
         "label": "薄荷卡通小人", "body": "#65C9A8", "belly": "#D8F4E7",
         "accent": "#173F35", "joint": "#8FE0C2", "skin": "#F2D2B5",
+        "hair_color": "#173F35",
         "square": False, "robot": False, "cat": False, "hair": True,
     },
     "cat": {
@@ -74,6 +96,7 @@ STYLES = {
     "align": {
         "label": "经典方块人物", "body": "#8CDFBE", "belly": "#BFF0DB",
         "accent": "#19483D", "joint": "#65C9A8", "skin": "#F0D9B8",
+        "hair_color": "#19483D",
         "square": True, "robot": False, "cat": False, "hair": False,
     },
 }
@@ -148,7 +171,7 @@ class CharacterBuilder:
     def material(self, role):
         if role in self.materials:
             return self.materials[role]
-        color = self.style.get(role, self.style["body"])
+        color = self.style.get(f"{role}_color", self.style.get(role, self.style["body"]))
         mat = bpy.data.materials.new(f"{self.key}_{role}")
         mat.use_nodes = True
         bsdf = mat.node_tree.nodes.get("Principled BSDF")
@@ -295,7 +318,9 @@ class CharacterBuilder:
             self.box("ChestPanel", (0, 0.53, 0.137), (0.28, 0.34, 0.025), "spine",
                      role="belly", bevel=0.025)
         else:
-            self.sphere("Pelvis", (0, -0.31, 0), (0.21, 0.15, 0.14), "hips")
+            pelvis_role = "pants" if s.get("outfit") == "boy" else "body"
+            self.sphere("Pelvis", (0, -0.31, 0), (0.21, 0.15, 0.14), "hips",
+                        role=pelvis_role)
             torso = self.sphere("Torso", (0, 0.48, 0), (0.255, 0.66, 0.175), "spine")
             group = torso.vertex_groups.get("spine")
             if group:
@@ -304,7 +329,37 @@ class CharacterBuilder:
                 torso.vertex_groups.new(name=bone).add(
                     list(range(len(torso.data.vertices))), weight, "REPLACE",
                 )
-            self.sphere("Belly", (0, 0.46, 0.158), (0.165, 0.39, 0.027), "spine", role="belly")
+            if s.get("outfit"):
+                self.sphere("ShirtFront", (0, 0.49, 0.169), (0.185, 0.46, 0.022),
+                            "spine", role="belly")
+                self.tube("Collar", [
+                    (-0.095, 1.105, 0.105), (0, 1.065, 0.158),
+                    (0.095, 1.105, 0.105),
+                ], 0.016, "spine", role="belly")
+                emblem_y = 0.70
+                self.sphere("ShirtEmblem", (0, emblem_y, 0.194),
+                            (0.052, 0.064, 0.012), "spine", role="sole", segments=20)
+            else:
+                self.sphere("Belly", (0, 0.46, 0.158), (0.165, 0.39, 0.027),
+                            "spine", role="belly")
+
+        if s.get("outfit") == "girl":
+            # 裙摆是独立的彩色锥台，绑定髋部；与上衣、双腿形成清楚的男女外观差异。
+            bpy.ops.mesh.primitive_cone_add(
+                vertices=32, radius1=0.315, radius2=0.185, depth=0.39,
+                location=to_blender((0, -0.32, 0)),
+            )
+            skirt = bpy.context.object
+            skirt.name = "Skirt"
+            skirt.scale = (1.0, 0.74, 1.0)
+            select_only(skirt)
+            bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+            bevel = skirt.modifiers.new("SoftSkirtEdges", "BEVEL")
+            bevel.width = 0.025
+            bevel.segments = 3
+            bpy.ops.object.modifier_apply(modifier=bevel.name)
+            skirt.data.materials.append(self.material("skirt"))
+            self.register(skirt, "hips")
         self.sphere("Neck", (0, 1.30, 0), (0.09, 0.23, 0.09), "neck", role="skin")
 
         # 手臂：肩、上臂、前臂、手掌，左右共用同一骨骼约定。
@@ -313,21 +368,51 @@ class CharacterBuilder:
             elbow = (sign * 0.38, 0.31, 0)
             wrist = (sign * 0.38, -0.08, 0)
             hand = (sign * 0.39, -0.23, 0.015)
+            bare_arms = bool(s.get("bare_arms"))
             self.sphere(f"Shoulder_{side}", shoulder, (0.105, 0.11, 0.105),
-                        f"shoulder_{side}", role="joint")
-            self.ellipsoid_between(f"UpperArm_{side}", shoulder, elbow, 0.083, f"shoulder_{side}")
-            self.ellipsoid_between(f"Forearm_{side}", elbow, wrist, 0.073, f"elbow_{side}", role="joint")
+                        f"shoulder_{side}", role="body" if bare_arms else "joint")
+            self.ellipsoid_between(
+                f"UpperArm_{side}", shoulder, elbow, 0.083, f"shoulder_{side}",
+                role="skin" if bare_arms else "body",
+            )
+            if bare_arms:
+                sleeve_end = (sign * 0.365, 0.53, 0)
+                self.ellipsoid_between(
+                    f"ShortSleeve_{side}", shoulder, sleeve_end, 0.096,
+                    f"shoulder_{side}", role="body",
+                )
+            self.ellipsoid_between(
+                f"Forearm_{side}", elbow, wrist, 0.073, f"elbow_{side}",
+                role="skin" if bare_arms else "joint",
+            )
             self.sphere(f"Hand_{side}", hand, (0.078, 0.115, 0.065), f"hand_{side}", role="skin")
 
             hip = (sign * 0.15, -0.25, 0)
             knee = (sign * 0.18, -0.88, 0)
             ankle = (sign * 0.18, -1.60, 0)
-            self.ellipsoid_between(f"Thigh_{side}", hip, knee, 0.116, f"hip_{side}")
-            self.sphere(f"Knee_{side}", knee, (0.095, 0.095, 0.095), f"knee_{side}", role="joint")
-            self.ellipsoid_between(f"Shin_{side}", knee, ankle, 0.092, f"knee_{side}")
+            leg_role = "pants" if s.get("outfit") == "boy" else "skin"
+            knee_role = "pants" if s.get("outfit") == "boy" else "skin"
+            self.ellipsoid_between(f"Thigh_{side}", hip, knee, 0.116, f"hip_{side}",
+                                   role=leg_role)
+            self.sphere(f"Knee_{side}", knee, (0.095, 0.095, 0.095), f"knee_{side}",
+                        role=knee_role)
+            self.ellipsoid_between(f"Shin_{side}", knee, ankle, 0.092, f"knee_{side}",
+                                   role=leg_role)
+            if s.get("outfit") == "girl":
+                self.ellipsoid_between(
+                    f"Sock_{side}", (sign * 0.18, -1.40, 0),
+                    (sign * 0.18, -1.61, 0), 0.096, f"knee_{side}", role="belly",
+                )
             if s["robot"]:
                 self.box(f"Foot_{side}", (sign * 0.18, -1.77, 0.09),
                          (0.22, 0.30, 0.40), f"ankle_{side}", role="joint", bevel=0.045)
+            elif s.get("outfit"):
+                self.sphere(f"Shoe_{side}", (sign * 0.18, -1.76, 0.09),
+                            (0.118, 0.17, 0.23), f"ankle_{side}", role="shoe")
+                self.sphere(f"Sole_{side}", (sign * 0.18, -1.886, 0.09),
+                            (0.121, 0.047, 0.232), f"ankle_{side}", role="sole")
+                self.sphere(f"ShoeStripe_{side}", (sign * 0.292, -1.755, 0.095),
+                            (0.014, 0.055, 0.115), f"ankle_{side}", role="belly", segments=16)
             else:
                 self.sphere(f"Foot_{side}", (sign * 0.18, -1.77, 0.09),
                             (0.115, 0.17, 0.225), f"ankle_{side}", role="skin")
@@ -361,16 +446,34 @@ class CharacterBuilder:
             self.sphere("Head", (0, 1.59, 0.01), (0.305, 0.315, 0.275), "head", role="skin")
             for sign in (-1, 1):
                 side = "Left" if sign < 0 else "Right"
-                eye_parts = [
-                    self.sphere(f"EyeWhite_{sign}", (sign * 0.112, 1.62, 0.251),
-                                (0.071, 0.088, 0.026), "head", role="belly", segments=20),
-                    self.sphere(f"Pupil_{sign}", (sign * 0.112, 1.611, 0.275),
-                                (0.032, 0.047, 0.014), "head", role="accent", segments=20),
-                    self.sphere(f"EyeGlint_{sign}", (sign * 0.101, 1.631, 0.287),
+                eye_white = self.sphere(
+                    f"EyeWhite_{sign}", (sign * 0.112, 1.62, 0.251),
+                    (0.071, 0.088, 0.026), "head", role="belly", segments=20,
+                )
+                eye_parts = [eye_white]
+                if s.get("iris_color"):
+                    eye_parts.append(self.sphere(
+                        f"Iris_{sign}", (sign * 0.112, 1.611, 0.269),
+                        (0.045, 0.060, 0.016), "head", role="iris", segments=20,
+                    ))
+                    pupil_z, pupil_scale, glint_z = 0.281, (0.023, 0.034, 0.010), 0.291
+                else:
+                    pupil_z, pupil_scale, glint_z = 0.275, (0.032, 0.047, 0.014), 0.287
+                eye_parts.extend([
+                    self.sphere(f"Pupil_{sign}", (sign * 0.112, 1.611, pupil_z),
+                                pupil_scale, "head", role="accent", segments=20),
+                    self.sphere(f"EyeGlint_{sign}", (sign * 0.101, 1.631, glint_z),
                                 (0.010, 0.013, 0.006), "head", role="belly", segments=16),
-                ]
+                ])
                 for eye in eye_parts:
                     self.tag_expression(eye, f"eyeBlink{side}")
+                if s.get("lashes"):
+                    lash = self.tube(f"Eyelash_{sign}", [
+                        (sign * 0.158, 1.635, 0.264),
+                        (sign * 0.184, 1.650, 0.260),
+                        (sign * 0.202, 1.674, 0.249),
+                    ], 0.008, "head", role="accent")
+                    self.tag_expression(lash, f"eyeBlink{side}")
                 brow = self.tube(f"Brow_{sign}", [
                     (sign * 0.055, 1.735, 0.263),
                     (sign * 0.112, 1.752, 0.269),
@@ -378,11 +481,15 @@ class CharacterBuilder:
                 ], 0.009, "head", role="accent")
                 self.tag_expression(brow, "browInnerUp")
             self.sphere("Nose", (0, 1.555, 0.286), (0.032, 0.035, 0.027),
-                        "head", role="body", segments=16)
+                        "head", role="skin" if s.get("outfit") else "body", segments=16)
             smile = self.tube("Smile", [(-0.075, 1.505, 0.273), (-0.035, 1.482, 0.284),
                                         (0, 1.476, 0.287), (0.035, 1.482, 0.284),
                                         (0.075, 1.505, 0.273)], 0.010, "head", role="accent")
             self.tag_smile_sides(smile)
+            if s.get("cheek"):
+                for sign in (-1, 1):
+                    self.sphere(f"Cheek_{sign}", (sign * 0.202, 1.535, 0.253),
+                                (0.044, 0.025, 0.009), "head", role="cheek", segments=16)
 
         # 张嘴时放大的深色口腔。basis 中是一条很扁的缝，不会破坏默认外观。
         if s["robot"]:
@@ -394,15 +501,29 @@ class CharacterBuilder:
         self.tag_expression(mouth, "jawOpen")
 
         if s.get("hair"):
+            hair_role = "hair" if s.get("hair_color") else "accent"
             self.sphere("HairTop", (0, 1.79, -0.025), (0.31, 0.16, 0.28),
-                        "head", role="accent")
+                        "head", role=hair_role)
             for sign in (-1, 1):
                 self.sphere(f"HairSide_{sign}", (sign * 0.282, 1.56, -0.005),
-                            (0.065, 0.19, 0.19), "head", role="accent")
+                            (0.065, 0.19, 0.19), "head", role=hair_role)
                 self.sphere(f"HairFringe_{sign}", (sign * 0.13, 1.765, 0.205),
-                            (0.12, 0.085, 0.075), "head", role="accent", segments=20)
+                            (0.12, 0.085, 0.075), "head", role=hair_role, segments=20)
             self.sphere("HairFringeCenter", (0, 1.79, 0.22), (0.105, 0.09, 0.07),
-                        "head", role="accent", segments=20)
+                        "head", role=hair_role, segments=20)
+
+            if s.get("hairstyle") == "long":
+                self.sphere("HairBack", (0, 1.48, -0.155), (0.315, 0.37, 0.155),
+                            "head", role=hair_role)
+                for sign in (-1, 1):
+                    self.sphere(f"LongSideLock_{sign}", (sign * 0.286, 1.34, -0.015),
+                                (0.078, 0.33, 0.13), "head", role=hair_role)
+                    self.sphere(f"HairTie_{sign}", (sign * 0.315, 1.575, -0.09),
+                                (0.075, 0.065, 0.07), "head", role="hair_tie", segments=16)
+                    self.ellipsoid_between(
+                        f"TwinTail_{sign}", (sign * 0.32, 1.55, -0.10),
+                        (sign * 0.47, 1.13, -0.17), 0.105, "head", role=hair_role,
+                    )
 
         if s.get("cat"):
             for sign in (-1, 1):
@@ -581,9 +702,9 @@ def main():
     if "--only" in args:
         index = args.index("--only")
         if index + 1 >= len(args) or args[index + 1] not in STYLES:
-            raise SystemExit("--only 需要是 mint、cat、robot 或 align")
+            raise SystemExit("--only 需要是 boy、girl、mint、cat、robot 或 align")
         selected = args[index + 1]
-    keys = [selected] if selected else ["mint", "cat", "robot", "align"]
+    keys = [selected] if selected else ["boy", "girl", "mint", "cat", "robot", "align"]
     for key in keys:
         generate(key)
     print("[align-mirror] all done")

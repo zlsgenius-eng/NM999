@@ -12,6 +12,8 @@ const REQUIRED_BONES = [
 ];
 
 const MODELS = [
+  "character_boy.glb",
+  "character_girl.glb",
   "character_mint.glb",
   "character_cat.glb",
   "character_robot.glb",
@@ -43,6 +45,20 @@ test(`${filename} 包含完整骨骼、表情变形、材质和站立朝向`, ()
     assert.ok(gltf.meshes?.length > 0, "至少有一个网格");
     assert.ok(gltf.materials?.length >= 3, "卡通角色应保留多个材质");
     assert.equal(gltf.skins?.length, 1, "应有一套蒙皮骨架");
+
+    if (filename === "character_boy.glb" || filename === "character_girl.glb") {
+      const prefix = filename === "character_boy.glb" ? "boy" : "girl";
+      const names = new Set(gltf.materials.map((material) => material.name));
+      for (const role of ["body", "skin", "hair", "shoe", prefix === "boy" ? "pants" : "skirt"]) {
+        assert.ok(names.has(`${prefix}_${role}`), `缺少彩色服装/角色材质 ${prefix}_${role}`);
+      }
+      const colors = gltf.materials.map((material) =>
+        material.pbrMetallicRoughness?.baseColorFactor?.slice(0, 3) || [0, 0, 0]);
+      const distinctColors = new Set(colors.map((color) => color.map((value) => value.toFixed(3)).join(",")));
+      const hasBrightColor = colors.some((color) => Math.max(...color) - Math.min(...color) > 0.35);
+      assert.ok(distinctColors.size >= 6, "男女角色至少应有 6 种不同颜色，不能导出成灰模");
+      assert.ok(hasBrightColor, "男女角色应有鲜明的服装颜色");
+    }
 
     const jointNames = gltf.skins[0].joints.map((nodeIndex) => gltf.nodes[nodeIndex].name);
     for (const bone of REQUIRED_BONES) {

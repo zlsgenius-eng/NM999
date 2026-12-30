@@ -1,11 +1,14 @@
 ## Handoff Checkpoint
 
-**更新时间**: 2026-12-30（表情同步可靠性优化版本）
+**更新时间**: 2026-12-30（新增彩色男女卡通角色）
 **当前目标**: 交付 AI 智能体态识别系统全栈原型
 **当前阶段**: 可运行原型已交付；真实移动端模型与真机验证待接入
 **完成度**: 原型主线约 90%
 
 ### 已完成
+- 根据用户要求新增并实际生成 `boy`（蓝色短袖、深色长裤、黄色球鞋、短发）与 `girl`（粉色上衣、紫色裙摆、长发双马尾、彩色鞋子）两款彩色 Blender 卡通角色；默认选中男孩，原四款角色保留。两个 GLB 均沿用 20 根映射骨骼和 6 个真实表情 Morph Targets，并导出可编辑 `.blend`
+- `tools/blender_make_character.py` 新增服装、裤/裙、鞋、鞋底、虹膜、脸颊、发型等材质与几何；`--only` 支持 `boy`、`girl`。首次男孩导出受用户 Blender 插件环境影响退化为灰模，已用 `--factory-startup` 重新生成并验证材质颜色；新增测试防止两款角色缺少服装材质或导出成灰模
+- Web 测试增至 29 项并全部通过；Playwright 实测男孩/女孩加载与切换成功、每个模型 6 个表情通道就绪、零 `pageerror`、390px 移动布局无横向溢出，截图像素检查确认蓝/黄与粉/紫等彩色实际渲染。自动化无法代替用户对最终外观和真人动作效果的主观确认
 - 后端质量门禁、五项几何指标、评分、训练规则、PNG 叠加、JSON/multipart API 完成 -> `backend/app/`
 - 30 项后端测试通过；`pip check` 与 `pip-audit --local` 通过
 - 四页 Web 应用完成：首页、拍摄质控、报告、跟练 -> `index.html`, `web/`
@@ -70,7 +73,7 @@
 - **首读文件**: `Plan/1_AI_posture_system_plan.md`
 - **启动命令**: `cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000`
 - **验证命令**: `./install.sh`；或分别运行 `cd backend && .venv/bin/python -m pytest tests -q`、`cd web && npm test`、`cd uniapp && npm run test:syntax`
-- **验证路径**: 后端 pytest（30）→ HTTP TestClient → Web Node 测试（27）→ Vue/JS 语法校验 → 浏览器桌面/移动 DOM、控制台遥测与远程命令确认；镜像页用 Playwright 验证零报错、四款模型表情通道、虚拟摄像头与测试人物影像的 Pose/Face 就绪、33 点动作输入、动作驱动、表情强度条、无人脸状态、模式切换和全屏
+- **验证路径**: 后端 pytest（30）→ HTTP TestClient → Web Node 测试（29）→ Vue/JS 语法校验 → 浏览器桌面/移动 DOM、控制台遥测与远程命令确认；镜像页用 Playwright 验证零报错、六款模型表情通道、虚拟摄像头与测试人物影像的 Pose/Face 就绪、33 点动作输入、动作驱动、表情强度条、无人脸状态、模式切换和全屏
 
 ### GitHub 同步规则
 - 远端：`origin` → `https://github.com/zlsgenius-eng/NM999.git`
