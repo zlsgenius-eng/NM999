@@ -28,7 +28,7 @@ import sys
 from pathlib import Path
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODEL_DIR = PROJECT_ROOT / "web" / "vendor" / "models"
@@ -65,7 +65,8 @@ STYLES = {
         "pants": "#243B6B", "shoe": "#FFB703", "sole": "#F8F7F2",
         "square": False, "robot": False, "cat": False,
         "human": True, "outfit": "boy", "bare_arms": True,
-        "hairstyle": "short",
+        "hairstyle": "short", "head_scale": 0.82,
+        "torso_width": 0.230, "pelvis_width": 0.190, "limb_scale": 0.90,
     },
     "girl": {
         "label": "彩色卡通女孩", "body": "#FF6F91", "belly": "#FFD6E4",
@@ -75,7 +76,9 @@ STYLES = {
         "cheek": "#FF9AA8", "hair_tie": "#FFD166",
         "square": False, "robot": False, "cat": False,
         "human": True, "outfit": "girl", "bare_arms": True,
-        "hairstyle": "long", "lashes": True,
+        "hairstyle": "long", "lashes": True, "head_scale": 0.82,
+        "torso_width": 0.215, "pelvis_width": 0.205, "limb_scale": 0.88,
+        "skirt_bottom": 0.292,
     },
     "mint": {
         "label": "薄荷卡通小人", "body": "#65C9A8", "belly": "#D8F4E7",
@@ -319,9 +322,13 @@ class CharacterBuilder:
                      role="belly", bevel=0.025)
         else:
             pelvis_role = "pants" if s.get("outfit") == "boy" else "body"
-            self.sphere("Pelvis", (0, -0.31, 0), (0.21, 0.15, 0.14), "hips",
+            self.sphere("Pelvis", (0, -0.31, 0),
+                        (s.get("pelvis_width", 0.21), 0.15, 0.14), "hips",
                         role=pelvis_role)
-            torso = self.sphere("Torso", (0, 0.48, 0), (0.255, 0.66, 0.175), "spine")
+            torso_width = s.get("torso_width", 0.255)
+            torso_depth = s.get("torso_depth", 0.175 if "torso_width" not in s else 0.160)
+            torso = self.sphere("Torso", (0, 0.48, 0),
+                                (torso_width, 0.66, torso_depth), "spine")
             group = torso.vertex_groups.get("spine")
             if group:
                 group.remove(list(range(len(torso.data.vertices))))
@@ -330,14 +337,17 @@ class CharacterBuilder:
                     list(range(len(torso.data.vertices))), weight, "REPLACE",
                 )
             if s.get("outfit"):
-                self.sphere("ShirtFront", (0, 0.49, 0.169), (0.185, 0.46, 0.022),
+                front_scale = torso_width / 0.255
+                self.sphere("ShirtFront", (0, 0.49, torso_depth - 0.006),
+                            (0.185 * front_scale, 0.46, 0.020),
                             "spine", role="belly")
                 self.tube("Collar", [
-                    (-0.095, 1.105, 0.105), (0, 1.065, 0.158),
-                    (0.095, 1.105, 0.105),
+                    (-0.090, 1.105, torso_depth * 0.60),
+                    (0, 1.065, torso_depth * 0.90),
+                    (0.090, 1.105, torso_depth * 0.60),
                 ], 0.016, "spine", role="belly")
                 emblem_y = 0.70
-                self.sphere("ShirtEmblem", (0, emblem_y, 0.194),
+                self.sphere("ShirtEmblem", (0, emblem_y, torso_depth + 0.019),
                             (0.052, 0.064, 0.012), "spine", role="sole", segments=20)
             else:
                 self.sphere("Belly", (0, 0.46, 0.158), (0.165, 0.39, 0.027),
@@ -346,7 +356,7 @@ class CharacterBuilder:
         if s.get("outfit") == "girl":
             # 裙摆是独立的彩色锥台，绑定髋部；与上衣、双腿形成清楚的男女外观差异。
             bpy.ops.mesh.primitive_cone_add(
-                vertices=32, radius1=0.315, radius2=0.185, depth=0.39,
+                vertices=32, radius1=s.get("skirt_bottom", 0.315), radius2=0.180, depth=0.38,
                 location=to_blender((0, -0.32, 0)),
             )
             skirt = bpy.context.object
@@ -360,48 +370,56 @@ class CharacterBuilder:
             bpy.ops.object.modifier_apply(modifier=bevel.name)
             skirt.data.materials.append(self.material("skirt"))
             self.register(skirt, "hips")
-        self.sphere("Neck", (0, 1.30, 0), (0.09, 0.23, 0.09), "neck", role="skin")
+        neck_radius = 0.082 if s.get("head_scale") else 0.09
+        self.sphere("Neck", (0, 1.30, 0), (neck_radius, 0.23, neck_radius),
+                    "neck", role="skin")
 
         # 手臂：肩、上臂、前臂、手掌，左右共用同一骨骼约定。
         for side, sign in (("l", -1), ("r", 1)):
+            limb_scale = s.get("limb_scale", 1.0)
             shoulder = (sign * 0.35, 0.70, 0)
             elbow = (sign * 0.38, 0.31, 0)
             wrist = (sign * 0.38, -0.08, 0)
             hand = (sign * 0.39, -0.23, 0.015)
             bare_arms = bool(s.get("bare_arms"))
-            self.sphere(f"Shoulder_{side}", shoulder, (0.105, 0.11, 0.105),
+            self.sphere(f"Shoulder_{side}", shoulder,
+                        (0.105 * limb_scale, 0.11 * limb_scale, 0.105 * limb_scale),
                         f"shoulder_{side}", role="body" if bare_arms else "joint")
             self.ellipsoid_between(
-                f"UpperArm_{side}", shoulder, elbow, 0.083, f"shoulder_{side}",
+                f"UpperArm_{side}", shoulder, elbow, 0.083 * limb_scale, f"shoulder_{side}",
                 role="skin" if bare_arms else "body",
             )
             if bare_arms:
                 sleeve_end = (sign * 0.365, 0.53, 0)
                 self.ellipsoid_between(
-                    f"ShortSleeve_{side}", shoulder, sleeve_end, 0.096,
+                    f"ShortSleeve_{side}", shoulder, sleeve_end, 0.096 * limb_scale,
                     f"shoulder_{side}", role="body",
                 )
             self.ellipsoid_between(
-                f"Forearm_{side}", elbow, wrist, 0.073, f"elbow_{side}",
+                f"Forearm_{side}", elbow, wrist, 0.073 * limb_scale, f"elbow_{side}",
                 role="skin" if bare_arms else "joint",
             )
-            self.sphere(f"Hand_{side}", hand, (0.078, 0.115, 0.065), f"hand_{side}", role="skin")
+            self.sphere(f"Hand_{side}", hand,
+                        (0.078 * limb_scale, 0.115 * limb_scale, 0.065 * limb_scale),
+                        f"hand_{side}", role="skin")
 
             hip = (sign * 0.15, -0.25, 0)
             knee = (sign * 0.18, -0.88, 0)
             ankle = (sign * 0.18, -1.60, 0)
             leg_role = "pants" if s.get("outfit") == "boy" else "skin"
             knee_role = "pants" if s.get("outfit") == "boy" else "skin"
-            self.ellipsoid_between(f"Thigh_{side}", hip, knee, 0.116, f"hip_{side}",
+            self.ellipsoid_between(f"Thigh_{side}", hip, knee, 0.116 * limb_scale, f"hip_{side}",
                                    role=leg_role)
-            self.sphere(f"Knee_{side}", knee, (0.095, 0.095, 0.095), f"knee_{side}",
+            self.sphere(f"Knee_{side}", knee,
+                        (0.095 * limb_scale,) * 3, f"knee_{side}",
                         role=knee_role)
-            self.ellipsoid_between(f"Shin_{side}", knee, ankle, 0.092, f"knee_{side}",
+            self.ellipsoid_between(f"Shin_{side}", knee, ankle, 0.092 * limb_scale, f"knee_{side}",
                                    role=leg_role)
             if s.get("outfit") == "girl":
                 self.ellipsoid_between(
                     f"Sock_{side}", (sign * 0.18, -1.40, 0),
-                    (sign * 0.18, -1.61, 0), 0.096, f"knee_{side}", role="belly",
+                    (sign * 0.18, -1.61, 0), 0.096 * limb_scale,
+                    f"knee_{side}", role="belly",
                 )
             if s["robot"]:
                 self.box(f"Foot_{side}", (sign * 0.18, -1.77, 0.09),
@@ -548,6 +566,23 @@ class CharacterBuilder:
             self.tube("CatTail", tail_points, 0.055, "hips", role="body")
             self.sphere("CatTailTip", tail_points[-1], (0.066, 0.066, 0.066),
                         "hips", role="belly", segments=20)
+
+        if s.get("head_scale"):
+            # 只缩小头部骨骼上的五官、头发和配饰，保留身体与骨架的实际长度。
+            # 这样不会改变 20 根映射骨骼，也不会把正常体型做成大头娃娃。
+            scale = s["head_scale"]
+            pivot = Vector(to_blender((0, 1.58, 0)))
+            head_transform = (
+                Matrix.Translation(pivot)
+                @ Matrix.Diagonal((scale, scale, scale, 1.0))
+                @ Matrix.Translation(-pivot)
+            )
+            for part in self.parts:
+                if part.type != "MESH" or not part.vertex_groups.get("head"):
+                    continue
+                part.matrix_world = head_transform @ part.matrix_world
+                select_only(part)
+                bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
 
         return self.parts
 

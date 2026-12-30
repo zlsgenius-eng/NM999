@@ -13,7 +13,7 @@ import {
   movementDelta,
   normalizeAngleDelta,
 } from "./core.js";
-import { enterMirrorFullscreen, initMirror, setMirrorActive } from "./mirror.js?v=20261230b";
+import { enterMirrorFullscreen, initMirror, setMirrorActive } from "./mirror.js?v=20261230c";
 
 const VISION_URL = new URL("./vendor/mediapipe/vision_bundle.mjs", import.meta.url).href;
 const WASM_URL = new URL("./vendor/mediapipe/wasm", import.meta.url).href;

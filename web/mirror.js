@@ -17,7 +17,7 @@ import {
   landmarksToWorld,
   retargetBones,
   smoothWorldPoints,
-} from "./mirror-math.js?v=20261230b";
+} from "./mirror-math.js?v=20261230c";
 import {
   amplifyExpressionWeights,
   EXPRESSION_KEYS,
@@ -25,7 +25,7 @@ import {
   hasVisibleExpression,
   normalizeExpressionCategories,
   smoothExpressionWeights,
-} from "./mirror-face.js?v=20261230b";
+} from "./mirror-face.js?v=20261230c";
 
 const VISION_URL = new URL("./vendor/mediapipe/vision_bundle.mjs", import.meta.url).href;
 const WASM_URL = new URL("./vendor/mediapipe/wasm", import.meta.url).href;
@@ -34,27 +34,27 @@ const FACE_MODEL_URL = new URL("./vendor/models/face_landmarker.task", import.me
 const BUILTIN_CHARACTERS = {
   boy: {
     label: "男孩·彩色运动装",
-    url: new URL("./vendor/models/character_boy.glb?v=20261230b", import.meta.url).href,
+    url: new URL("./vendor/models/character_boy.glb?v=20261230c", import.meta.url).href,
   },
   girl: {
     label: "女孩·彩色卡通装",
-    url: new URL("./vendor/models/character_girl.glb?v=20261230b", import.meta.url).href,
+    url: new URL("./vendor/models/character_girl.glb?v=20261230c", import.meta.url).href,
   },
   mint: {
     label: "薄荷卡通小人",
-    url: new URL("./vendor/models/character_mint.glb?v=20261230b", import.meta.url).href,
+    url: new URL("./vendor/models/character_mint.glb?v=20261230c", import.meta.url).href,
   },
   cat: {
     label: "橘猫卡通人物",
-    url: new URL("./vendor/models/character_cat.glb?v=20261230b", import.meta.url).href,
+    url: new URL("./vendor/models/character_cat.glb?v=20261230c", import.meta.url).href,
   },
   robot: {
     label: "机器人",
-    url: new URL("./vendor/models/character_robot.glb?v=20261230b", import.meta.url).href,
+    url: new URL("./vendor/models/character_robot.glb?v=20261230c", import.meta.url).href,
   },
   align: {
     label: "经典方块人物",
-    url: new URL("./vendor/models/align_character.glb?v=20261230b", import.meta.url).href,
+    url: new URL("./vendor/models/align_character.glb?v=20261230c", import.meta.url).href,
   },
 };
 
