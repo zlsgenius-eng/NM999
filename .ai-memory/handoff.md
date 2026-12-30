@@ -1,6 +1,6 @@
 ## Handoff Checkpoint
 
-**更新时间**: 2026-12-27（上半身动作与表情同步版本）
+**更新时间**: 2026-12-27（动作流畅度优化版本）
 **当前目标**: 交付 AI 智能体态识别系统全栈原型
 **当前阶段**: 可运行原型已交付；真实移动端模型与真机验证待接入
 **完成度**: 原型主线约 90%
@@ -36,6 +36,11 @@
 - 四款 Blender 角色均重新生成并加入同名 6 个 Shape Keys / glTF Morph Targets；简易人偶也增加可眨眼和缩放的嘴部；自定义 GLB 若含 ARKit 等同名表情目标可直接复用，没有时明确提示
 - 新增 `getMirrorRuntimeSnapshot()` 只读诊断接口，用于自动化验证表情权重确实写入 Morph Targets；Playwright 验证演示微笑/眨眼、四款模型各 6 通道、虚拟摄像头下 Pose/Face 模型均就绪、模式与缩放、全屏、390px 移动布局零溢出且无 pageerror
 - Web 测试增至 21 项（新增表情归一化/平滑与上半身缺失下肢/单臂遮挡测试，GLB 测试增加 Morph Targets 断言）；后端 30 项和 Uni-app 语法检查保持通过
+- 针对用户反馈“动作抓取不流畅”优化检测调度与动画：人体和表情模型不再串行等待；推理期间出现的新视频帧会立即处理，不再额外等待下一次 `requestVideoFrameCallback`，并去掉每轮固定 16ms 等待；无新帧时才等待视频回调
+- 新增按帧间隔计算的世界坐标阻尼平滑 `smoothWorldPoints()`，补间识别帧之间的动作并抑制关键点抖动；遮挡点暂时保留旧位置但可见度置 0，恢复时不跳变。表情 EMA 也改为 60Hz 基准的帧率无关平滑
+- 新增默认开启的“动作优先”开关并记忆选择：降低表情检测频率、无脸时进一步降频、限制渲染 DPR 为 1.5；关闭后使用更高表情频率与 DPR 2。摄像头在动作优先下以 960×540 理想分辨率启动。画面左上角显示渲染 FPS、人体识别次数/秒，鼠标悬停可见推理耗时和表情频率
+- 新增 `poseFps`、`faceFps`、`poseInferenceMs`、`faceInferenceMs`、`performanceMode` 运行诊断字段；Playwright 用测试人物影像验证 33 点真实进入 `latestLandmarks`、上半身肩/头/双臂就绪，且无 pageerror。同一台 Mac 的 headful 虚拟摄像头基准中，修正“推理后误等下一帧”使 Pose 调用从约 17 次/秒提升到约 36 次/秒；不同视频源和真人摄像头的实际帧率仍会变化
+- Web 测试增至 25 项（新增坐标平滑、遮挡保持、异常跳变和表情帧率无关测试）；后端 30 项、Uni-app 语法检查、四款 GLB 表情通道、390px 移动布局和浏览器运行时回归均通过
 - 用户最新要求“调用火山或者豆包进行样图创作，然后用 Blender 建模生成”：已打开豆包 AI 创作并提交小白熊角色提示词，但页面跳转 `doubao.com/chat/?from_logout=1`，当前 Chrome 豆包为未登录状态；环境变量中也没有 ARK/VOLC/DOUBAO API Key。AI 样图和对应新模型尚未生成，下一步需用户登录豆包或提供火山方舟授权后继续
 - Uni-app 四页源码、API/存储/传感器/姿态提供者接口完成 -> `uniapp/`
 - Uni-app JS、JSON、Vue SFC 编译校验通过
@@ -61,7 +66,7 @@
 - **首读文件**: `Plan/1_AI_posture_system_plan.md`
 - **启动命令**: `cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000`
 - **验证命令**: `./install.sh`；或分别运行 `cd backend && .venv/bin/python -m pytest tests -q`、`cd web && npm test`、`cd uniapp && npm run test:syntax`
-- **验证路径**: 后端 pytest（30）→ HTTP TestClient → Web Node 测试（21）→ Vue/JS 语法校验 → 浏览器桌面/移动 DOM、控制台遥测与远程命令确认；镜像页用 Playwright 验证零报错、四款模型表情通道、虚拟摄像头 Pose/Face 就绪、动作驱动、模式切换和全屏
+- **验证路径**: 后端 pytest（30）→ HTTP TestClient → Web Node 测试（25）→ Vue/JS 语法校验 → 浏览器桌面/移动 DOM、控制台遥测与远程命令确认；镜像页用 Playwright 验证零报错、四款模型表情通道、虚拟摄像头与测试人物影像的 Pose/Face 就绪、33 点动作输入、动作驱动、模式切换和全屏
 
 ### GitHub 同步规则
 - 远端：`origin` → `https://github.com/zlsgenius-eng/NM999.git`

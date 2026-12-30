@@ -42,8 +42,14 @@ export function normalizeExpressionCategories(categories = []) {
   return target;
 }
 
-export function smoothExpressionWeights(current = {}, target = {}, alpha = 0.38) {
-  const amount = Math.min(1, Math.max(0.05, alpha));
+export function smoothExpressionWeights(current = {}, target = {}, alpha = 0.38, deltaSeconds = null) {
+  let amount = Math.min(1, Math.max(0.05, alpha));
+  if (Number.isFinite(deltaSeconds)) {
+    const dt = Math.min(0.1, Math.max(1 / 240, deltaSeconds));
+    // alpha 以 60Hz 为基准；不同刷新率下保持相同的时间响应。
+    const lambda = -60 * Math.log(1 - amount);
+    amount = 1 - Math.exp(-lambda * dt);
+  }
   const next = {};
   for (const key of EXPRESSION_KEYS) {
     const previous = Number(current[key]) || 0;

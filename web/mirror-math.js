@@ -74,6 +74,64 @@ export function landmarksToWorld(landmarks, opts = {}) {
   });
 }
 
+// 按显示器帧间隔平滑世界坐标。识别结果通常只有 15~30 次/秒，而且可能抖动；
+// 每帧向最新目标靠近可以补上识别帧之间的动作，同时避免固定 Alpha 在不同
+// 刷新率下产生不同延迟。关键点被遮挡时保留短暂的旧位置，但把可见度置 0，
+// 这样重获该点时不会从远处突然跳变，骨骼重定向仍会按缺失点处理。
+export function smoothWorldPoints(previous, targetPoints, deltaSeconds, opts = {}) {
+  if (!Array.isArray(targetPoints)) return null;
+  const dt = Math.min(0.1, Math.max(1 / 240, Number(deltaSeconds) || 1 / 60));
+  const slowLambda = opts.slowLambda ?? 18;
+  const fastLambda = opts.fastLambda ?? 36;
+  const fastDistance = opts.fastDistance ?? 0.055;
+  const snapDistance = opts.snapDistance ?? 1.35;
+  const minVisibility = opts.minVisibility ?? MIN_POINT_VISIBILITY;
+  const count = Math.max(targetPoints.length, previous?.length || 0);
+  const output = new Array(count).fill(null);
+
+  for (let i = 0; i < count; i += 1) {
+    const target = targetPoints[i] || null;
+    const current = previous?.[i] || null;
+    const usable = isUsablePoint(target, minVisibility);
+
+    if (!usable) {
+      if (current) {
+        output[i] = {
+          ...current,
+          visibility: target?.visibility ?? 0,
+          presence: target?.presence ?? current.presence,
+        };
+      }
+      continue;
+    }
+
+    if (!current) {
+      output[i] = { ...target };
+      continue;
+    }
+
+    const dx = target.x - current.x;
+    const dy = target.y - current.y;
+    const dz = (target.z || 0) - (current.z || 0);
+    const distance = Math.hypot(dx, dy, dz);
+    if (!Number.isFinite(distance) || distance > snapDistance) {
+      output[i] = { ...target };
+      continue;
+    }
+
+    const lambda = distance > fastDistance ? fastLambda : slowLambda;
+    const alpha = 1 - Math.exp(-lambda * dt);
+    output[i] = {
+      x: current.x + dx * alpha,
+      y: current.y + dy * alpha,
+      z: (current.z || 0) + dz * alpha,
+      visibility: target.visibility,
+      presence: target.presence,
+    };
+  }
+  return output;
+}
+
 export function mid(a, b) {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 };
 }

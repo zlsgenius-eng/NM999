@@ -16,13 +16,14 @@ import {
   isUsablePoint,
   landmarksToWorld,
   retargetBones,
-} from "./mirror-math.js?v=20261227a";
+  smoothWorldPoints,
+} from "./mirror-math.js?v=20261227c";
 import {
   EXPRESSION_KEYS,
   hasVisibleExpression,
   normalizeExpressionCategories,
   smoothExpressionWeights,
-} from "./mirror-face.js?v=20261227a";
+} from "./mirror-face.js?v=20261227c";
 
 const VISION_URL = new URL("./vendor/mediapipe/vision_bundle.mjs", import.meta.url).href;
 const WASM_URL = new URL("./vendor/mediapipe/wasm", import.meta.url).href;
@@ -56,6 +57,7 @@ const CAMERA_UPPER_TARGET_Y = 0.88;
 const CAMERA_UPPER_DISTANCE_FACTOR = 0.64;
 const CAMERA_ZOOM_STORAGE_KEY = "align.mirror.cameraDistance.v1";
 const TRACKING_MODE_STORAGE_KEY = "align.mirror.trackingMode.v1";
+const PERFORMANCE_STORAGE_KEY = "align.mirror.performanceMode.v1";
 
 // 简易人偶的“骨骼段”：a/b 是 MediaPipe 下标或派生点名字
 const SEGMENTS = [
@@ -108,12 +110,31 @@ const state = {
   video: null,
   stream: null,
   latestLandmarks: null,
+  displayPoints: null,
   latestFaceTargets: null,
   expressionWeights: Object.fromEntries(EXPRESSION_KEYS.map((key) => [key, 0])),
   expressionTargets: [],
   puppetFace: null,
   faceFrame: 0,
   faceErrorCount: 0,
+  performanceMode: true,
+  poseDetecting: false,
+  faceDetecting: false,
+  detectionSession: 0,
+  poseFrameHandle: null,
+  faceTimer: null,
+  lastPoseVideoTime: -1,
+  lastFaceVideoTime: -1,
+  lastPoseTimestamp: 0,
+  lastFaceTimestamp: 0,
+  lastFaceStartedAt: 0,
+  lastFrameAt: 0,
+  poseSamples: [],
+  faceSamples: [],
+  poseInferenceMs: 0,
+  faceInferenceMs: 0,
+  poseFps: 0,
+  faceFps: 0,
   renderer: null,
   scene: null,
   camera: null,
@@ -614,8 +635,9 @@ async function startCamera() {
     stream = await navigator.mediaDevices.getUserMedia({
       video: {
         facingMode: { ideal: "user" },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
+        width: { ideal: state.performanceMode ? 960 : 1280 },
+        height: { ideal: state.performanceMode ? 540 : 720 },
+        frameRate: { ideal: 30 },
       },
       audio: false,
     });
@@ -635,6 +657,7 @@ async function startCamera() {
   state.video.classList.add("is-live");
   state.capturing = true;
   state.demo = false;
+  state.displayPoints = null;
   setMirrorBadges();
 
   try {
@@ -653,12 +676,25 @@ async function startCamera() {
 
 function stopCamera() {
   state.capturing = false;
+  state.detectionSession += 1;
   state.latestFaceTargets = null;
   state.faceFrame = 0;
+  state.poseFps = 0;
+  state.faceFps = 0;
   if (state.detectTimer) {
     clearTimeout(state.detectTimer);
     state.detectTimer = null;
   }
+  if (state.faceTimer) {
+    clearTimeout(state.faceTimer);
+    state.faceTimer = null;
+  }
+  if (state.poseFrameHandle !== null && state.video?.cancelVideoFrameCallback) {
+    state.video.cancelVideoFrameCallback(state.poseFrameHandle);
+  }
+  state.poseFrameHandle = null;
+  state.lastPoseVideoTime = -1;
+  state.lastFaceVideoTime = -1;
   state.stream?.getTracks().forEach((track) => track.stop());
   state.stream = null;
   if (state.video) {
@@ -669,61 +705,151 @@ function stopCamera() {
   setMirrorBadges();
 }
 
+function recordInferenceSample(kind, durationMs) {
+  const now = performance.now();
+  const sampleKey = kind === "pose" ? "poseSamples" : "faceSamples";
+  state[sampleKey].push(now);
+  state[sampleKey] = state[sampleKey].filter((time) => now - time < 1000);
+  if (kind === "pose") {
+    state.poseInferenceMs = state.poseInferenceMs
+      ? state.poseInferenceMs * 0.7 + durationMs * 0.3
+      : durationMs;
+  } else {
+    state.faceInferenceMs = state.faceInferenceMs
+      ? state.faceInferenceMs * 0.7 + durationMs * 0.3
+      : durationMs;
+  }
+}
+
 function startDetectLoop() {
   if (state.detectTimer) clearTimeout(state.detectTimer);
-  const tick = async () => {
-    if (!state.capturing || !state.landmarker) return;
-    if (!state.detecting) {
-      state.detecting = true;
-      try {
-        if (state.video.readyState >= 2 && state.video.videoWidth > 0) {
-          const now = performance.now();
-          const results = await state.landmarker.detectForVideo(state.video, now);
-          if (state.capturing) {
-          state.latestLandmarks = results.landmarks && results.landmarks[0] ? results.landmarks[0] : null;
-            if (state.trackingMode === "upper") {
-              state.upperBodyReadiness = state.latestLandmarks
-                ? assessUpperBody(state.latestLandmarks)
-                : null;
-            }
-          }
+  if (state.faceTimer) clearTimeout(state.faceTimer);
+  const session = ++state.detectionSession;
+  const isCurrent = () => state.capturing && state.detectionSession === session;
+  state.poseSamples = [];
+  state.faceSamples = [];
+  state.lastPoseVideoTime = -1;
+  state.lastFaceVideoTime = -1;
+  state.lastFaceStartedAt = 0;
 
-          state.faceFrame += 1;
-          if (
-            state.capturing && state.faceEnabled && state.faceLandmarker
-            && state.faceFrame % 2 === 0
-          ) {
-            try {
-              const faceResults = await state.faceLandmarker.detectForVideo(state.video, performance.now());
-              const categories = faceResults.faceBlendshapes?.[0]?.categories || [];
-              state.latestFaceTargets = categories.length
-                ? normalizeExpressionCategories(categories)
-                : null;
-              state.faceErrorCount = 0;
-            } catch (faceError) {
-              state.latestFaceTargets = null;
-              state.faceErrorCount += 1;
-              if (state.faceErrorCount === 3) {
-                console.warn("Mirror face detection failed:", faceError);
-                setExpressionStatus("暂时没看清人脸，请正对光线充足的镜头", "warn");
-              }
-            }
+  const schedulePose = () => {
+    if (!isCurrent()) return;
+    const video = state.video;
+    // 推理期间往往已经来了新帧；立即处理最新帧，避免再等下一次摄像头回调。
+    if (video?.readyState >= 2 && video.currentTime !== state.lastPoseVideoTime) {
+      state.detectTimer = setTimeout(poseTick, 0);
+      return;
+    }
+    if (video?.requestVideoFrameCallback) {
+      state.poseFrameHandle = video.requestVideoFrameCallback(() => {
+        state.poseFrameHandle = null;
+        poseTick();
+      });
+    } else {
+      state.detectTimer = setTimeout(poseTick, 0);
+    }
+  };
+
+  const poseTick = async () => {
+    state.detectTimer = null;
+    if (!isCurrent() || !state.landmarker) return;
+    // 表情推理进行中时稍后再取动作帧，优先避免两个模型同时争抢 GPU。
+    if (state.faceDetecting) {
+      state.detectTimer = setTimeout(poseTick, 8);
+      return;
+    }
+    try {
+      if (state.video.readyState >= 2 && state.video.videoWidth > 0) {
+        const videoTime = state.video.currentTime;
+        if (videoTime === state.lastPoseVideoTime) {
+          state.detectTimer = setTimeout(poseTick, 8);
+          return;
+        }
+        state.lastPoseVideoTime = videoTime;
+        state.poseDetecting = true;
+        const startedAt = performance.now();
+        const timestamp = Math.max(performance.now(), state.lastPoseTimestamp + 1);
+        state.lastPoseTimestamp = timestamp;
+        let results;
+        try {
+          results = await state.landmarker.detectForVideo(state.video, timestamp);
+        } finally {
+          state.poseDetecting = false;
+        }
+        if (isCurrent()) {
+          recordInferenceSample("pose", performance.now() - startedAt);
+          state.latestLandmarks = results.landmarks && results.landmarks[0]
+            ? results.landmarks[0]
+            : null;
+          if (state.trackingMode === "upper") {
+            state.upperBodyReadiness = state.latestLandmarks
+              ? assessUpperBody(state.latestLandmarks)
+              : null;
           }
         }
-      } catch (error) {
-        console.warn("Mirror detect failed:", error);
+      }
+    } catch (error) {
+      console.warn("Mirror pose detection failed:", error);
+    }
+    if (isCurrent()) schedulePose();
+  };
+
+  const faceTick = async () => {
+    if (!isCurrent()) return;
+    const now = performance.now();
+    const baseInterval = state.trackingMode === "full"
+      ? 220
+      : (state.performanceMode ? 150 : 90);
+    // 没看到人脸时进一步降频；用户进入画面后会自动恢复。
+    const interval = state.latestFaceTargets ? baseInterval : baseInterval + 120;
+    const videoTime = state.video?.currentTime ?? -1;
+    if (
+      state.capturing && state.faceEnabled && state.faceLandmarker
+      && !state.faceDetecting && !state.poseDetecting
+      && now - state.lastFaceStartedAt >= interval
+      && state.video.readyState >= 2
+      && videoTime !== state.lastFaceVideoTime
+    ) {
+      state.faceDetecting = true;
+      state.lastFaceStartedAt = now;
+      state.lastFaceVideoTime = videoTime;
+      const startedAt = performance.now();
+      try {
+        const timestamp = Math.max(performance.now(), state.lastFaceTimestamp + 1);
+        state.lastFaceTimestamp = timestamp;
+        const faceResults = await state.faceLandmarker.detectForVideo(state.video, timestamp);
+        if (isCurrent()) {
+          recordInferenceSample("face", performance.now() - startedAt);
+          const categories = faceResults.faceBlendshapes?.[0]?.categories || [];
+          state.latestFaceTargets = categories.length
+            ? normalizeExpressionCategories(categories)
+            : null;
+          state.faceErrorCount = 0;
+        }
+      } catch (faceError) {
+        if (isCurrent()) {
+          state.latestFaceTargets = null;
+          state.faceErrorCount += 1;
+          if (state.faceErrorCount === 3) {
+            console.warn("Mirror face detection failed:", faceError);
+            setExpressionStatus("暂时没看清人脸，请正对光线充足的镜头", "warn");
+          }
+        }
       } finally {
-        state.detecting = false;
+        state.faceDetecting = false;
       }
     }
-    state.detectTimer = setTimeout(tick, 16);
+    if (isCurrent()) state.faceTimer = setTimeout(faceTick, 50);
   };
-  state.detectTimer = setTimeout(tick, 16);
+
+  schedulePose();
+  state.faceTimer = setTimeout(faceTick, 30);
 }
 
 function startDemo() {
   stopCamera();
   state.demo = true;
+  state.displayPoints = null;
   state.latestLandmarks = demoDanceLandmarks(0);
   setMirrorBadges();
 }
@@ -732,17 +858,25 @@ function stopAll() {
   stopCamera();
   state.demo = false;
   state.latestLandmarks = null;
+  state.displayPoints = null;
   setMirrorBadges();
 }
 
 function renderLoop() {
   state.renderRaf = requestAnimationFrame(renderLoop);
+  const now = performance.now();
+  const deltaSeconds = state.lastFrameAt ? (now - state.lastFrameAt) / 1000 : 1 / 60;
+  state.lastFrameAt = now;
   if (!state.active) return;
   if (state.demo) {
     state.latestLandmarks = demoDanceLandmarks(performance.now());
   }
   if (state.latestLandmarks && state.latestLandmarks.length === 33) {
-    const points = landmarksToWorld(state.latestLandmarks, state.worldOpts);
+    const targetPoints = landmarksToWorld(state.latestLandmarks, state.worldOpts);
+    state.displayPoints = state.demo
+      ? targetPoints
+      : smoothWorldPoints(state.displayPoints, targetPoints, deltaSeconds);
+    const points = state.displayPoints;
     if (state.rigMode === "gltf") applyGltfPose(points);
     else updatePuppet(points);
   }
@@ -753,6 +887,7 @@ function renderLoop() {
     state.expressionWeights,
     expressionTarget || {},
     state.demo ? 0.22 : 0.38,
+    deltaSeconds,
   );
   applyExpressionWeights();
   updateCaptureGuidance();
@@ -795,11 +930,22 @@ function updateFps() {
   const now = performance.now();
   state.fpsSamples.push(now);
   state.fpsSamples = state.fpsSamples.filter((t) => now - t < 1000);
+  state.poseSamples = state.poseSamples.filter((t) => now - t < 1000);
+  state.faceSamples = state.faceSamples.filter((t) => now - t < 1000);
+  state.poseFps = state.capturing ? state.poseSamples.length : 0;
+  state.faceFps = state.capturing ? state.faceSamples.length : 0;
   if (now - state.lastFpsAt > 500) {
     state.lastFpsAt = now;
     const fps = state.fpsSamples.length;
     const el = document.getElementById("mirrorFps");
-    if (el) el.textContent = `${fps} FPS`;
+    if (el) {
+      el.textContent = state.capturing
+        ? `${fps} FPS · 动作识别 ${state.poseFps}/秒`
+        : `${fps} FPS`;
+      el.title = state.capturing
+        ? `画面 ${fps} FPS；人体识别 ${state.poseFps} 次/秒（约 ${state.poseInferenceMs.toFixed(1)} 毫秒/次）；表情 ${state.faceFps} 次/秒（约 ${state.faceInferenceMs.toFixed(1)} 毫秒/次）`
+        : "画面渲染帧率";
+    }
   }
 }
 
@@ -848,7 +994,8 @@ function resizeRenderer() {
   if (!canvas || !wrap || !state.renderer) return;
   const width = wrap.clientWidth || 640;
   const height = wrap.clientHeight || 480;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dprLimit = state.performanceMode ? 1.5 : 2;
+  const dpr = Math.min(window.devicePixelRatio || 1, dprLimit);
   state.renderer.setPixelRatio(dpr);
   state.renderer.setSize(width, height, false);
   if (state.camera) {
@@ -984,8 +1131,25 @@ function readSavedTrackingMode() {
   return "upper";
 }
 
+function readSavedPerformanceMode() {
+  try {
+    return localStorage.getItem(PERFORMANCE_STORAGE_KEY) !== "quality";
+  } catch {
+    return true;
+  }
+}
+
+function savePerformanceMode(enabled) {
+  try {
+    localStorage.setItem(PERFORMANCE_STORAGE_KEY, enabled ? "performance" : "quality");
+  } catch {
+    // 忽略不可用的本地存储。
+  }
+}
+
 function applyTrackingMode(mode, { persist = true } = {}) {
   state.trackingMode = mode === "full" ? "full" : "upper";
+  state.displayPoints = null;
   const select = document.getElementById("mirrorTrackingMode");
   if (select) select.value = state.trackingMode;
   setCameraDistance(state.cameraDistance, { persist: false });
@@ -1057,6 +1221,7 @@ function wireEvents() {
   const zoomResetButton = document.getElementById("mirrorZoomResetButton");
   const trackingModeSelect = document.getElementById("mirrorTrackingMode");
   const faceToggle = document.getElementById("mirrorFaceToggle");
+  const performanceToggle = document.getElementById("mirrorPerformanceToggle");
 
   zoomRange?.addEventListener("input", () => {
     setCameraDistance(zoomRange.value);
@@ -1092,9 +1257,20 @@ function wireEvents() {
 
   depthToggle?.addEventListener("change", () => {
     state.worldOpts.useDepth = depthToggle.checked;
+    state.displayPoints = null;
   });
   mirrorToggle?.addEventListener("change", () => {
     state.worldOpts.mirror = mirrorToggle.checked;
+    state.displayPoints = null;
+  });
+  performanceToggle?.addEventListener("change", () => {
+    state.performanceMode = performanceToggle.checked;
+    savePerformanceMode(state.performanceMode);
+    state.lastFaceStartedAt = 0;
+    resizeRenderer();
+    setExpressionStatus(state.performanceMode
+      ? "动作优先已开启：降低表情检测频率，让身体动作更跟手"
+      : "画质优先已开启：提高表情检测频率和画面分辨率");
   });
   trackingModeSelect?.addEventListener("change", () => {
     applyTrackingMode(trackingModeSelect.value);
@@ -1161,6 +1337,7 @@ function wireEvents() {
 
   resetBtn?.addEventListener("click", () => {
     state.latestLandmarks = null;
+    state.displayPoints = null;
     state.latestFaceTargets = null;
     state.demo = false;
     state.expressionWeights = Object.fromEntries(EXPRESSION_KEYS.map((key) => [key, 0]));
@@ -1203,6 +1380,9 @@ function wireEvents() {
 
 export function initMirror() {
   state.video = document.getElementById("mirrorVideo");
+  state.performanceMode = readSavedPerformanceMode();
+  const performanceToggle = document.getElementById("mirrorPerformanceToggle");
+  if (performanceToggle) performanceToggle.checked = state.performanceMode;
   setupScene();
   wireEvents();
   const faceToggle = document.getElementById("mirrorFaceToggle");
@@ -1242,6 +1422,11 @@ export function getMirrorRuntimeSnapshot() {
     demo: state.demo,
     faceReady: Boolean(state.faceLandmarker),
     poseReady: Boolean(state.landmarker),
+    poseFps: state.poseFps,
+    faceFps: state.faceFps,
+    poseInferenceMs: Number(state.poseInferenceMs.toFixed(1)),
+    faceInferenceMs: Number(state.faceInferenceMs.toFixed(1)),
+    performanceMode: state.performanceMode,
     landmarks: state.latestLandmarks?.length || 0,
     upperBodyReadiness: state.upperBodyReadiness,
     expressionWeights: { ...state.expressionWeights },

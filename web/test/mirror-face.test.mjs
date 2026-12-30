@@ -38,3 +38,15 @@ test("expression smoothing eases toward target and decays to zero", () => {
   const released = smoothExpressionWeights(next, {}, 0.5);
   assert.equal(released.jawOpen, 0.25);
 });
+
+test("expression smoothing keeps the same response time at 60 and 120 Hz", () => {
+  const initial = Object.fromEntries(EXPRESSION_KEYS.map((key) => [key, 0]));
+  const at60 = smoothExpressionWeights(initial, { jawOpen: 1 }, 0.38, 1 / 60);
+  const at120Twice = smoothExpressionWeights(
+    smoothExpressionWeights(initial, { jawOpen: 1 }, 0.38, 1 / 120),
+    { jawOpen: 1 },
+    0.38,
+    1 / 120,
+  );
+  assert.ok(Math.abs(at60.jawOpen - at120Twice.jawOpen) < 1e-9);
+});

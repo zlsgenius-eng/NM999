@@ -8,6 +8,7 @@ import {
   demoDanceLandmarks,
   derivePoints,
   landmarksToWorld,
+  smoothWorldPoints,
   quatApply,
   quatConjugate,
   quatFromUnitVectors,
@@ -70,6 +71,43 @@ test("landmarksToWorld depth toggle uses z only when enabled", () => {
   const deep = landmarksToWorld(STANDING, { scale: 4, useDepth: true });
   assert.ok(flat.every((p) => p.z === 0));
   assert.ok(deep.every((p) => Math.abs(p.z) <= 4 * 0.9));
+});
+
+test("smoothWorldPoints eases toward targets with frame-rate independent damping", () => {
+  const target = [{ x: 1, y: 2, z: 0.5, visibility: 1 }];
+  const initial = [{ x: 0, y: 2, z: 0.5, visibility: 1 }];
+  const first = smoothWorldPoints(initial, target, 1 / 60);
+  assert.ok(first[0].x > 0 && first[0].x < 1);
+
+  const next = smoothWorldPoints(first, target, 1 / 60);
+  assert.ok(next[0].x > first[0].x);
+  assert.ok(next[0].x < target[0].x);
+
+  const at120Hz = smoothWorldPoints(first, target, 1 / 120);
+  const twoHalfFrames = smoothWorldPoints(
+    smoothWorldPoints(first, target, 1 / 120),
+    target,
+    1 / 120,
+  );
+  assert.ok(Math.abs(twoHalfFrames[0].x - next[0].x) < 1e-9);
+  assert.ok(at120Hz[0].x < next[0].x);
+});
+
+test("smoothWorldPoints preserves missing position without marking it visible", () => {
+  const previous = [{ x: 0.4, y: 0.8, z: 0.1, visibility: 1 }];
+  const smoothed = smoothWorldPoints(previous, [null], 1 / 60);
+  assert.equal(smoothed[0].x, 0.4);
+  assert.equal(smoothed[0].visibility, 0);
+
+  const lowVisibility = smoothWorldPoints(previous, [{ x: 0.9, y: 0.9, visibility: 0.2 }], 1 / 60);
+  assert.equal(lowVisibility[0].x, 0.4);
+  assert.equal(lowVisibility[0].visibility, 0.2);
+});
+
+test("smoothWorldPoints snaps after tracking loss or an implausible jump", () => {
+  const previous = [{ x: 0, y: 0, z: 0, visibility: 1 }];
+  const snapped = smoothWorldPoints(previous, [{ x: 2, y: 0, z: 0, visibility: 1 }], 1 / 60);
+  assert.equal(snapped[0].x, 2);
 });
 
 test("quaternion helpers rotate vectors consistently", () => {

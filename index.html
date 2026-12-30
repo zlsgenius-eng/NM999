@@ -9,7 +9,7 @@
   <script type="importmap">
     { "imports": { "three": "./web/vendor/three/three.module.min.js" } }
   </script>
-  <link rel="stylesheet" href="./web/styles.css?v=20261227a">
+  <link rel="stylesheet" href="./web/styles.css?v=20261227c">
   <title>Align 体态评估</title>
 </head>
 <body>
@@ -536,6 +536,7 @@
           <div class="mirror-toggle-row">
             <label class="mirror-toggle"><input id="mirrorDepthToggle" type="checkbox" checked> 前后深度</label>
             <label class="mirror-toggle"><input id="mirrorMirrorToggle" type="checkbox" checked> 镜像（照镜子）</label>
+            <label class="mirror-toggle" title="降低表情检测频率和渲染分辨率，优先保证身体动作流畅"><input id="mirrorPerformanceToggle" type="checkbox" checked> 动作优先</label>
           </div>
           <div class="mirror-capture-row">
             <label for="mirrorTrackingMode">
@@ -631,6 +632,6 @@
     <p class="fine-print">若使用相册照片，请选择机位稳定、无遮挡、未经裁切的正面全身照片。照片仅用于本次分析，不在服务端持久化。</p>
   </dialog>
 
-  <script type="module" src="./web/app.js?v=20261227a"></script>
+  <script type="module" src="./web/app.js?v=20261227c"></script>
 </body>
 </html>
