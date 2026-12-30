@@ -1,6 +1,6 @@
 ## Handoff Checkpoint
 
-**更新时间**: 2026-12-27（动作流畅度优化版本）
+**更新时间**: 2026-12-30（表情同步可靠性优化版本）
 **当前目标**: 交付 AI 智能体态识别系统全栈原型
 **当前阶段**: 可运行原型已交付；真实移动端模型与真机验证待接入
 **完成度**: 原型主线约 90%
@@ -41,6 +41,10 @@
 - 新增默认开启的“动作优先”开关并记忆选择：降低表情检测频率、无脸时进一步降频、限制渲染 DPR 为 1.5；关闭后使用更高表情频率与 DPR 2。摄像头在动作优先下以 960×540 理想分辨率启动。画面左上角显示渲染 FPS、人体识别次数/秒，鼠标悬停可见推理耗时和表情频率
 - 新增 `poseFps`、`faceFps`、`poseInferenceMs`、`faceInferenceMs`、`performanceMode` 运行诊断字段；Playwright 用测试人物影像验证 33 点真实进入 `latestLandmarks`、上半身肩/头/双臂就绪，且无 pageerror。同一台 Mac 的 headful 虚拟摄像头基准中，修正“推理后误等下一帧”使 Pose 调用从约 17 次/秒提升到约 36 次/秒；不同视频源和真人摄像头的实际帧率仍会变化
 - Web 测试增至 25 项（新增坐标平滑、遮挡保持、异常跳变和表情帧率无关测试）；后端 30 项、Uni-app 语法检查、四款 GLB 表情通道、390px 移动布局和浏览器运行时回归均通过
+- 针对用户反馈“表情也没抓取”修复表情识别调度：人体推理到点会主动让位于表情，人体/人脸模型并行加载，人体模型未就绪时也可独立跑表情；避免 Pose 连续占用导致 Face 循环饥饿
+- 表情识别置信度初筛从 0.5 放宽到 0.35；连续推理错误 3 次后自动从 GPU 重建为 CPU 兼容模式，并提供“重试”按钮。新增 faceStatus、faceDetected、faceFps、lastFaceResultAgeMs、raw latestFaceTargets 等诊断状态
+- 表情控制台新增六条实时强度条和明确状态：模型加载中、寻找人脸、暂时没看到人脸、已看到人脸、已捕捉表情、加载失败；全身模式提示切换上半身以提高小脸识别率。卡通 Morph 权重增加温和增益，避免数据已识别但面部变化不明显
+- Web 测试增至 27 项（新增表情增益、检测间隔测试；GLB 测试不仅检查表情名称，还检查每个 Shape Key 是否存在真实顶点位移）；后端 30 项通过。Playwright 人脸视频实测 faceStatus=detected、faceFps 约 4、眨眼/微笑强度条与 Morph Influences 同步；无人画面实测 no_face 与重拍提示；390px/1280px 布局无横向溢出且零 pageerror
 - 用户最新要求“调用火山或者豆包进行样图创作，然后用 Blender 建模生成”：已打开豆包 AI 创作并提交小白熊角色提示词，但页面跳转 `doubao.com/chat/?from_logout=1`，当前 Chrome 豆包为未登录状态；环境变量中也没有 ARK/VOLC/DOUBAO API Key。AI 样图和对应新模型尚未生成，下一步需用户登录豆包或提供火山方舟授权后继续
 - Uni-app 四页源码、API/存储/传感器/姿态提供者接口完成 -> `uniapp/`
 - Uni-app JS、JSON、Vue SFC 编译校验通过
@@ -66,7 +70,7 @@
 - **首读文件**: `Plan/1_AI_posture_system_plan.md`
 - **启动命令**: `cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000`
 - **验证命令**: `./install.sh`；或分别运行 `cd backend && .venv/bin/python -m pytest tests -q`、`cd web && npm test`、`cd uniapp && npm run test:syntax`
-- **验证路径**: 后端 pytest（30）→ HTTP TestClient → Web Node 测试（25）→ Vue/JS 语法校验 → 浏览器桌面/移动 DOM、控制台遥测与远程命令确认；镜像页用 Playwright 验证零报错、四款模型表情通道、虚拟摄像头与测试人物影像的 Pose/Face 就绪、33 点动作输入、动作驱动、模式切换和全屏
+- **验证路径**: 后端 pytest（30）→ HTTP TestClient → Web Node 测试（27）→ Vue/JS 语法校验 → 浏览器桌面/移动 DOM、控制台遥测与远程命令确认；镜像页用 Playwright 验证零报错、四款模型表情通道、虚拟摄像头与测试人物影像的 Pose/Face 就绪、33 点动作输入、动作驱动、表情强度条、无人脸状态、模式切换和全屏
 
 ### GitHub 同步规则
 - 远端：`origin` → `https://github.com/zlsgenius-eng/NM999.git`

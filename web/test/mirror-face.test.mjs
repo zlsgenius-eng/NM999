@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  amplifyExpressionWeights,
   EXPRESSION_KEYS,
+  faceDetectionIntervalMs,
   normalizeExpressionCategories,
   smoothExpressionWeights,
 } from "../mirror-face.js";
@@ -49,4 +51,27 @@ test("expression smoothing keeps the same response time at 60 and 120 Hz", () =>
     1 / 120,
   );
   assert.ok(Math.abs(at60.jawOpen - at120Twice.jawOpen) < 1e-9);
+});
+
+test("expression gain makes subtle cartoon motion visible and clamps at 1", () => {
+  const amplified = amplifyExpressionWeights({
+    eyeBlinkLeft: 0.2,
+    jawOpen: 0.5,
+    mouthSmileLeft: 0.9,
+  });
+  assert.equal(amplified.eyeBlinkLeft, 0.25);
+  assert.equal(amplified.jawOpen, 0.7);
+  assert.equal(amplified.mouthSmileLeft, 1);
+  assert.equal(amplified.eyeBlinkRight, 0);
+});
+
+test("face detection backs off only when no face is visible", () => {
+  const active = faceDetectionIntervalMs({ trackingMode: "upper", performanceMode: true, hasFace: true });
+  const searching = faceDetectionIntervalMs({ trackingMode: "upper", performanceMode: true, hasFace: false });
+  const quality = faceDetectionIntervalMs({ trackingMode: "upper", performanceMode: false, hasFace: true });
+  const fullBody = faceDetectionIntervalMs({ trackingMode: "full", performanceMode: true, hasFace: true });
+  assert.equal(active, 150);
+  assert.ok(searching > active);
+  assert.ok(quality < active);
+  assert.ok(fullBody > active);
 });

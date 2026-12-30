@@ -9,6 +9,16 @@ export const EXPRESSION_KEYS = [
   "browInnerUp",
 ];
 
+// 卡通角色的表情变形幅度比真人肌肉变化更含蓄，适当增益让用户能看出来。
+export const EXPRESSION_GAIN = {
+  eyeBlinkLeft: 1.25,
+  eyeBlinkRight: 1.25,
+  jawOpen: 1.4,
+  mouthSmileLeft: 1.35,
+  mouthSmileRight: 1.35,
+  browInnerUp: 1.3,
+};
+
 const ALIASES = {
   eyeBlinkLeft: ["eyeBlinkLeft", "eyeBlink_L", "blinkLeft"],
   eyeBlinkRight: ["eyeBlinkRight", "eyeBlink_R", "blinkRight"],
@@ -59,6 +69,27 @@ export function smoothExpressionWeights(current = {}, target = {}, alpha = 0.38,
     if (next[key] > 0.998) next[key] = 1;
   }
   return next;
+}
+
+export function amplifyExpressionWeights(weights = {}) {
+  const next = {};
+  for (const key of EXPRESSION_KEYS) {
+    const gain = Number(EXPRESSION_GAIN[key]) || 1;
+    next[key] = Math.min(1, Math.max(0, (Number(weights[key]) || 0) * gain));
+  }
+  return next;
+}
+
+export function faceDetectionIntervalMs({
+  trackingMode = "upper",
+  performanceMode = true,
+  hasFace = false,
+} = {}) {
+  const base = trackingMode === "full"
+    ? 260
+    : (performanceMode ? 150 : 85);
+  // 暂时没脸时降低频率；一旦检测到人脸，下一周期会自动恢复高频。
+  return hasFace ? base : base + 220;
 }
 
 export function hasVisibleExpression(weights = {}) {

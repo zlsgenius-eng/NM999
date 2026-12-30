@@ -51,8 +51,16 @@ test(`${filename} 包含完整骨骼、表情变形、材质和站立朝向`, ()
     assert.equal(jointNames.length, REQUIRED_BONES.length, "不应缺少或多出映射骨骼");
 
     const targetNames = gltf.meshes.flatMap((mesh) => mesh.extras?.targetNames || []);
-    for (const expression of REQUIRED_EXPRESSIONS) {
+    for (const [expressionIndex, expression] of REQUIRED_EXPRESSIONS.entries()) {
       assert.ok(targetNames.includes(expression), `缺少表情形态键 ${expression}`);
+      const hasVertexDelta = gltf.meshes.some((mesh) => mesh.primitives.some((primitive) => {
+        const target = primitive.targets?.[expressionIndex];
+        if (!target || target.POSITION === undefined) return false;
+        const accessor = gltf.accessors[target.POSITION];
+        const bounds = [...(accessor.min || []), ...(accessor.max || [])];
+        return bounds.some((value) => Math.abs(value) > 1e-6);
+      }));
+      assert.ok(hasVertexDelta, `${expression} 不能只有名称，必须有实际顶点位移`);
     }
 
     let minY = Infinity;

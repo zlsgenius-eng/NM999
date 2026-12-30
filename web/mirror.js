@@ -17,13 +17,15 @@ import {
   landmarksToWorld,
   retargetBones,
   smoothWorldPoints,
-} from "./mirror-math.js?v=20261227c";
+} from "./mirror-math.js?v=20261230a";
 import {
+  amplifyExpressionWeights,
   EXPRESSION_KEYS,
+  faceDetectionIntervalMs,
   hasVisibleExpression,
   normalizeExpressionCategories,
   smoothExpressionWeights,
-} from "./mirror-face.js?v=20261227c";
+} from "./mirror-face.js?v=20261230a";
 
 const VISION_URL = new URL("./vendor/mediapipe/vision_bundle.mjs", import.meta.url).href;
 const WASM_URL = new URL("./vendor/mediapipe/wasm", import.meta.url).href;
@@ -112,6 +114,13 @@ const state = {
   latestLandmarks: null,
   displayPoints: null,
   latestFaceTargets: null,
+  lastFaceResultAt: 0,
+  lastFaceCategoryCount: 0,
+  faceStatus: "idle",
+  faceDelegate: "",
+  faceRecoveryAttempted: false,
+  lastFaceError: "",
+  expressionSmoothedWeights: Object.fromEntries(EXPRESSION_KEYS.map((key) => [key, 0])),
   expressionWeights: Object.fromEntries(EXPRESSION_KEYS.map((key) => [key, 0])),
   expressionTargets: [],
   puppetFace: null,
@@ -158,6 +167,8 @@ const state = {
   trackingMode: "upper",
   lastGuidanceKey: "",
   lastExpressionHintAt: 0,
+  lastExpressionMeterAt: 0,
+  expressionMeterEls: null,
 };
 
 function resolveRef(ref, points, derived) {
@@ -317,6 +328,76 @@ function setExpressionStatus(text, tone = "") {
   if (!el) return;
   el.textContent = text;
   el.dataset.tone = tone;
+  const retry = document.getElementById("mirrorFaceRetryButton");
+  if (retry) retry.hidden = !(state.faceStatus === "error" && state.faceEnabled);
+}
+
+function updateExpressionStatus() {
+  if (!state.faceEnabled) {
+    setExpressionStatus("表情同步已关闭；身体动作仍会继续");
+    return;
+  }
+  if (state.faceStatus === "error") {
+    setExpressionStatus("表情识别加载失败；可点“重试”，身体动作仍可使用", "warn");
+    return;
+  }
+  if (state.faceStatus === "loading" || state.faceLandmarkerPromise) {
+    setExpressionStatus("正在加载人脸表情识别，请稍等…");
+    return;
+  }
+  if (!state.faceLandmarker) {
+    setExpressionStatus("表情模型尚未就绪；身体动作仍可使用");
+    return;
+  }
+  if (state.demo) {
+    setExpressionStatus("正在演示眨眼、微笑和张嘴；点击“用摄像头开始”使用你的表情", "live");
+    return;
+  }
+  if (!state.capturing) {
+    setExpressionStatus("表情识别已就绪；开始摄像头后，请把脸完整放入画面");
+    return;
+  }
+  if (!state.latestFaceTargets) {
+    const hasRecentResult = state.lastFaceResultAt
+      && performance.now() - state.lastFaceResultAt < 2500;
+    const fullModeHint = state.trackingMode === "full"
+      ? "；全身模式脸较小，可切换到“上半身”提高识别"
+      : "";
+    setExpressionStatus((hasRecentResult
+      ? "暂时没看到人脸，请靠近一些、正对镜头并保持光线均匀"
+      : "正在寻找人脸：请靠近一些，把脸完整放入画面，不要被头发或手遮挡") + fullModeHint);
+    return;
+  }
+  if (state.lastFaceCategoryCount === 0) {
+    setExpressionStatus("已看到人脸，但暂时没有读到表情数据；请正对镜头");
+    return;
+  }
+  if (hasVisibleExpression(state.expressionWeights)) {
+    setExpressionStatus("已捕捉到表情：下面的强度条会随眨眼、微笑和张嘴变化", "live");
+  } else {
+    setExpressionStatus("已看到人脸：请眨眼、微笑或张嘴，角色会同步", "live");
+  }
+}
+
+function updateExpressionMeters(now) {
+  if (now - state.lastExpressionMeterAt < 100) return;
+  state.lastExpressionMeterAt = now;
+  if (!state.expressionMeterEls) {
+    state.expressionMeterEls = new Map(
+      [...document.querySelectorAll("[data-expression-meter]")]
+        .map((element) => [element.dataset.expressionMeter, element]),
+    );
+  }
+  for (const key of EXPRESSION_KEYS) {
+    const element = state.expressionMeterEls.get(key);
+    if (!element) continue;
+    const value = state.capturing || state.demo ? (state.expressionWeights[key] || 0) : 0;
+    const fill = element.querySelector("[data-expression-fill]");
+    if (fill) fill.style.transform = `scaleX(${value.toFixed(3)})`;
+    element.dataset.active = value >= 0.18 ? "true" : "false";
+    element.setAttribute("aria-valuenow", String(Math.round(value * 100)));
+    element.title = `${Math.round(value * 100)}%`;
+  }
 }
 
 function restoreLowerBodyRest() {
@@ -409,9 +490,13 @@ async function loadGLB(source) {
   state.scene.updateMatrixWorld(true);
   if (state.rigMode === "gltf" || state.currentCharacter !== "puppet") {
     const supported = state.expressionTargets.some((target) => Object.keys(target.mapping).length >= 3);
-    setExpressionStatus(supported
-      ? "人物表情已就绪：可同步眨眼、微笑和张嘴"
-      : "该模型没有表情变形；身体动作仍可同步");
+    if (state.capturing || state.demo) {
+      updateExpressionStatus();
+    } else {
+      setExpressionStatus(supported
+        ? "人物表情通道已就绪；开始摄像头后可同步眨眼、微笑和张嘴"
+        : "该模型没有表情变形；身体动作仍可同步");
+    }
   }
   return model;
 }
@@ -568,41 +653,86 @@ async function ensureVisionFileset() {
   }
 }
 
+async function createFaceLandmarker(delegate) {
+  const { visionModule, vision } = await ensureVisionFileset();
+  return visionModule.FaceLandmarker.createFromOptions(vision, {
+    baseOptions: { modelAssetPath: FACE_MODEL_URL, delegate },
+    runningMode: "VIDEO",
+    numFaces: 1,
+    outputFaceBlendshapes: true,
+    outputFacialTransformationMatrixes: false,
+    // 真实摄像头里脸可能偏小或光线一般，适度放宽初筛，后续仍由跟踪置信度过滤。
+    minFaceDetectionConfidence: 0.35,
+    minFacePresenceConfidence: 0.35,
+    minTrackingConfidence: 0.35,
+  });
+}
+
 async function ensureFaceLandmarker() {
   if (state.faceLandmarker) return state.faceLandmarker;
   if (state.faceLandmarkerPromise) return state.faceLandmarkerPromise;
+  state.faceStatus = "loading";
+  state.lastFaceError = "";
+  state.faceRecoveryAttempted = false;
   setExpressionStatus("正在加载人脸表情识别…");
   state.faceLandmarkerPromise = (async () => {
-    const { visionModule, vision } = await ensureVisionFileset();
-    const create = async (delegate) => visionModule.FaceLandmarker.createFromOptions(vision, {
-      baseOptions: { modelAssetPath: FACE_MODEL_URL, delegate },
-      runningMode: "VIDEO",
-      numFaces: 1,
-      outputFaceBlendshapes: true,
-      outputFacialTransformationMatrixes: false,
-      minFaceDetectionConfidence: 0.5,
-      minFacePresenceConfidence: 0.5,
-      minTrackingConfidence: 0.5,
-    });
     let landmarker;
+    let delegate = "GPU";
     try {
-      landmarker = await create("GPU");
+      landmarker = await createFaceLandmarker("GPU");
     } catch (gpuError) {
       console.warn("Face GPU inference unavailable, falling back to CPU.", gpuError);
-      landmarker = await create("CPU");
+      delegate = "CPU";
+      landmarker = await createFaceLandmarker("CPU");
     }
     state.faceLandmarker = landmarker;
+    state.faceDelegate = delegate;
     state.faceErrorCount = 0;
-    setExpressionStatus("表情识别已开启：面对镜头眨眼、微笑或张嘴");
+    state.lastFaceError = "";
+    state.faceStatus = "ready";
+    setExpressionStatus(state.capturing
+      ? "表情识别已开启：请把脸完整放入画面"
+      : "表情模型已就绪；开始摄像头后即可同步表情", "live");
     return landmarker;
   })();
   try {
     return await state.faceLandmarkerPromise;
   } catch (error) {
-    setExpressionStatus("表情模型加载失败；身体动作仍可使用", "warn");
+    state.faceStatus = "error";
+    state.lastFaceError = error?.message || String(error);
+    setExpressionStatus("表情模型加载失败；可点“重试”，身体动作仍可使用", "warn");
     throw error;
   } finally {
     state.faceLandmarkerPromise = null;
+  }
+}
+
+async function recoverFaceLandmarkerAfterError() {
+  if (state.faceRecoveryAttempted || state.faceDelegate !== "GPU") return false;
+  state.faceRecoveryAttempted = true;
+  state.faceStatus = "loading";
+  setExpressionStatus("表情识别遇到兼容问题，正在自动切换兼容模式…", "warn");
+  const previous = state.faceLandmarker;
+  state.faceLandmarker = null;
+  try {
+    previous?.close?.();
+  } catch {
+    // 已发生推理错误，释放旧实例失败不影响 CPU 重建。
+  }
+  try {
+    const landmarker = await createFaceLandmarker("CPU");
+    state.faceLandmarker = landmarker;
+    state.faceDelegate = "CPU";
+    state.faceErrorCount = 0;
+    state.lastFaceError = "";
+    state.faceStatus = "ready";
+    setExpressionStatus("表情识别已切换到兼容模式，请正对镜头", "live");
+    return true;
+  } catch (error) {
+    state.faceStatus = "error";
+    state.lastFaceError = error?.message || String(error);
+    setExpressionStatus("表情识别暂时不可用；可点“重试”，身体动作仍可使用", "warn");
+    return false;
   }
 }
 
@@ -660,17 +790,16 @@ async function startCamera() {
   state.displayPoints = null;
   setMirrorBadges();
 
-  try {
-    await ensureLandmarker();
-    if (state.capturing) startDetectLoop();
-    if (state.faceEnabled) {
-      ensureFaceLandmarker().catch((error) => {
-        console.warn("Mirror face model failed after camera opened:", error);
-      });
-    }
-  } catch (error) {
+  // 两个模型并行加载；识别循环先跑起来，人体模型未就绪时也能单独处理表情。
+  startDetectLoop();
+  ensureLandmarker().catch((error) => {
     console.error("Mirror pose model failed after camera opened:", error);
     setModelStatus("摄像头已打开，但动作识别模型加载失败；请刷新页面重试。");
+  });
+  if (state.faceEnabled) {
+    ensureFaceLandmarker().catch((error) => {
+      console.warn("Mirror face model failed after camera opened:", error);
+    });
   }
 }
 
@@ -678,6 +807,8 @@ function stopCamera() {
   state.capturing = false;
   state.detectionSession += 1;
   state.latestFaceTargets = null;
+  state.lastFaceResultAt = 0;
+  state.lastFaceCategoryCount = 0;
   state.faceFrame = 0;
   state.poseFps = 0;
   state.faceFps = 0;
@@ -703,6 +834,7 @@ function stopCamera() {
     state.video.classList.remove("is-live");
   }
   setMirrorBadges();
+  if (state.faceStatus !== "error") updateExpressionStatus();
 }
 
 function recordInferenceSample(kind, durationMs) {
@@ -750,9 +882,74 @@ function startDetectLoop() {
     }
   };
 
+  const isFaceDue = (now = performance.now()) => {
+    if (
+      !state.capturing || !state.faceEnabled || !state.faceLandmarker
+      || state.faceDetecting || state.poseDetecting
+    ) return false;
+    const interval = faceDetectionIntervalMs({
+      trackingMode: state.trackingMode,
+      performanceMode: state.performanceMode,
+      hasFace: Boolean(state.latestFaceTargets),
+    });
+    const video = state.video;
+    return now - state.lastFaceStartedAt >= interval
+      && video?.readyState >= 2
+      && video.currentTime !== state.lastFaceVideoTime;
+  };
+
+  const detectFaceFrame = async () => {
+    const now = performance.now();
+    if (!isFaceDue(now)) return false;
+    const videoTime = state.video.currentTime;
+    state.faceDetecting = true;
+    state.lastFaceStartedAt = now;
+    state.lastFaceVideoTime = videoTime;
+    const startedAt = performance.now();
+    try {
+      const timestamp = Math.max(performance.now(), state.lastFaceTimestamp + 1);
+      state.lastFaceTimestamp = timestamp;
+      const faceResults = await state.faceLandmarker.detectForVideo(state.video, timestamp);
+      if (isCurrent()) {
+        recordInferenceSample("face", performance.now() - startedAt);
+        const categories = faceResults.faceBlendshapes?.[0]?.categories || [];
+        const faceLandmarks = faceResults.faceLandmarks?.[0];
+        const faceDetected = categories.length > 0 || Boolean(faceLandmarks?.length);
+        state.lastFaceCategoryCount = categories.length;
+        state.lastFaceResultAt = performance.now();
+        state.latestFaceTargets = categories.length
+          ? normalizeExpressionCategories(categories)
+          : null;
+        state.faceStatus = faceDetected ? "detected" : "no_face";
+        state.faceErrorCount = 0;
+        state.lastFaceError = "";
+      }
+    } catch (faceError) {
+      if (isCurrent()) {
+        state.latestFaceTargets = null;
+        state.faceErrorCount += 1;
+        state.lastFaceError = faceError?.message || String(faceError);
+        if (state.faceErrorCount === 3) {
+          console.warn("Mirror face detection failed:", faceError);
+          await recoverFaceLandmarkerAfterError();
+        }
+      }
+    } finally {
+      state.faceDetecting = false;
+    }
+    return true;
+  };
+
   const poseTick = async () => {
     state.detectTimer = null;
-    if (!isCurrent() || !state.landmarker) return;
+    if (!isCurrent()) return;
+    // 到了表情识别时间，先让表情跑完，再继续人体推理，避免人体连续占用导致表情饥饿。
+    if (isFaceDue()) await detectFaceFrame();
+    if (!isCurrent()) return;
+    if (!state.landmarker) {
+      state.detectTimer = setTimeout(poseTick, 200);
+      return;
+    }
     // 表情推理进行中时稍后再取动作帧，优先避免两个模型同时争抢 GPU。
     if (state.faceDetecting) {
       state.detectTimer = setTimeout(poseTick, 8);
@@ -796,50 +993,8 @@ function startDetectLoop() {
 
   const faceTick = async () => {
     if (!isCurrent()) return;
-    const now = performance.now();
-    const baseInterval = state.trackingMode === "full"
-      ? 220
-      : (state.performanceMode ? 150 : 90);
-    // 没看到人脸时进一步降频；用户进入画面后会自动恢复。
-    const interval = state.latestFaceTargets ? baseInterval : baseInterval + 120;
-    const videoTime = state.video?.currentTime ?? -1;
-    if (
-      state.capturing && state.faceEnabled && state.faceLandmarker
-      && !state.faceDetecting && !state.poseDetecting
-      && now - state.lastFaceStartedAt >= interval
-      && state.video.readyState >= 2
-      && videoTime !== state.lastFaceVideoTime
-    ) {
-      state.faceDetecting = true;
-      state.lastFaceStartedAt = now;
-      state.lastFaceVideoTime = videoTime;
-      const startedAt = performance.now();
-      try {
-        const timestamp = Math.max(performance.now(), state.lastFaceTimestamp + 1);
-        state.lastFaceTimestamp = timestamp;
-        const faceResults = await state.faceLandmarker.detectForVideo(state.video, timestamp);
-        if (isCurrent()) {
-          recordInferenceSample("face", performance.now() - startedAt);
-          const categories = faceResults.faceBlendshapes?.[0]?.categories || [];
-          state.latestFaceTargets = categories.length
-            ? normalizeExpressionCategories(categories)
-            : null;
-          state.faceErrorCount = 0;
-        }
-      } catch (faceError) {
-        if (isCurrent()) {
-          state.latestFaceTargets = null;
-          state.faceErrorCount += 1;
-          if (state.faceErrorCount === 3) {
-            console.warn("Mirror face detection failed:", faceError);
-            setExpressionStatus("暂时没看清人脸，请正对光线充足的镜头", "warn");
-          }
-        }
-      } finally {
-        state.faceDetecting = false;
-      }
-    }
-    if (isCurrent()) state.faceTimer = setTimeout(faceTick, 50);
+    if (!state.poseDetecting) await detectFaceFrame();
+    if (isCurrent()) state.faceTimer = setTimeout(faceTick, 35);
   };
 
   schedulePose();
@@ -883,14 +1038,17 @@ function renderLoop() {
   const expressionTarget = state.demo
     ? demoExpressionTargets(performance.now())
     : (state.faceEnabled ? state.latestFaceTargets : null);
-  state.expressionWeights = smoothExpressionWeights(
-    state.expressionWeights,
+  const smoothedExpression = smoothExpressionWeights(
+    state.expressionSmoothedWeights,
     expressionTarget || {},
     state.demo ? 0.22 : 0.38,
     deltaSeconds,
   );
+  state.expressionSmoothedWeights = smoothedExpression;
+  state.expressionWeights = amplifyExpressionWeights(smoothedExpression);
   applyExpressionWeights();
   updateCaptureGuidance();
+  updateExpressionMeters(now);
   state.renderer.render(state.scene, state.camera);
   updateFps();
 }
@@ -912,18 +1070,7 @@ function updateCaptureGuidance() {
       }
     }
   }
-  if (!state.capturing || !state.faceEnabled || !state.faceLandmarker) return;
-  if (!state.latestFaceTargets) {
-    if (state.trackingMode === "upper") {
-      setExpressionStatus("请把脸完整放入画面，光线均匀时更容易识别");
-    }
-    return;
-  }
-  if (hasVisibleExpression(state.expressionWeights)) {
-    setExpressionStatus("已捕捉表情：眨眼、微笑或张嘴正在同步", "live");
-  } else {
-    setExpressionStatus("人脸已识别，可以眨眼、微笑或张嘴", "live");
-  }
+  updateExpressionStatus();
 }
 
 function updateFps() {
@@ -1279,15 +1426,24 @@ function wireEvents() {
     state.faceEnabled = faceToggle.checked;
     if (!state.faceEnabled) {
       state.latestFaceTargets = null;
+      state.expressionSmoothedWeights = Object.fromEntries(EXPRESSION_KEYS.map((key) => [key, 0]));
+      state.expressionWeights = Object.fromEntries(EXPRESSION_KEYS.map((key) => [key, 0]));
       setExpressionStatus("表情同步已关闭；身体动作仍会继续");
     } else {
-      setExpressionStatus("表情同步已开启");
+      state.faceStatus = state.faceLandmarker ? "ready" : "idle";
+      updateExpressionStatus();
       if (state.capturing) {
         ensureFaceLandmarker().catch((error) => {
           console.warn("Mirror face model failed:", error);
         });
       }
     }
+  });
+  document.getElementById("mirrorFaceRetryButton")?.addEventListener("click", () => {
+    state.faceRecoveryAttempted = false;
+    ensureFaceLandmarker().catch((error) => {
+      console.warn("Mirror face model retry failed:", error);
+    });
   });
 
   modelSelect?.addEventListener("change", () => {
@@ -1340,6 +1496,7 @@ function wireEvents() {
     state.displayPoints = null;
     state.latestFaceTargets = null;
     state.demo = false;
+    state.expressionSmoothedWeights = Object.fromEntries(EXPRESSION_KEYS.map((key) => [key, 0]));
     state.expressionWeights = Object.fromEntries(EXPRESSION_KEYS.map((key) => [key, 0]));
     applyExpressionWeights();
     restoreLowerBodyRest();
@@ -1421,6 +1578,16 @@ export function getMirrorRuntimeSnapshot() {
     capturing: state.capturing,
     demo: state.demo,
     faceReady: Boolean(state.faceLandmarker),
+    faceStatus: state.faceStatus,
+    faceDetected: Boolean(state.latestFaceTargets),
+    faceDelegate: state.faceDelegate,
+    faceErrorCount: state.faceErrorCount,
+    lastFaceError: state.lastFaceError,
+    lastFaceCategoryCount: state.lastFaceCategoryCount,
+    lastFaceResultAgeMs: state.lastFaceResultAt
+      ? Math.round(performance.now() - state.lastFaceResultAt)
+      : null,
+    latestFaceTargets: state.latestFaceTargets ? { ...state.latestFaceTargets } : null,
     poseReady: Boolean(state.landmarker),
     poseFps: state.poseFps,
     faceFps: state.faceFps,
